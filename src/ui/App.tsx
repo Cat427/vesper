@@ -1,0 +1,699 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { Box, Static, Text, useApp, useStdout, useWindowSize } from 'ink';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import wrapAnsi from 'wrap-ansi';
+import type { Agent, PermissionAnswer, PermissionRequest } from '../agent/agent.js';
+import { loadMemory } from '../agent/prompt.js';
+import type { CommandContext, UsageStats } from '../commands.js';
+import { allCommands, findCommand } from '../commands.js';
+import type { PermissionMode, ThinkingLevel } from '../config.js';
+import { PERMISSION_MODES } from '../config.js';
+import { expandCommand } from '../custom-commands.js';
+import type { Hooks } from '../hooks.js';
+import { ServerUnreachableError } from '../llm/client.js';
+import type { McpManager } from '../mcp.js';
+import { MODE_LABELS } from '../permissions.js';
+import type { Extensions } from '../plugins.js';
+import { Session, loadSession } from '../session.js';
+import { exec } from '../tools/bash.js';
+import type { TodoItem } from '../tools/types.js';
+import { truncateMiddle } from '../tools/util.js';
+import type { EditState } from './editor.js';
+import type { Item } from './items.js';
+import { ItemView, Todos, formatDuration, itemId } from './items.js';
+import { renderMarkdown, splitFinishedBlocks } from './markdown.js';
+import { PermissionPrompt, PlanPrompt } from './PermissionPrompt.js';
+import type { SpecialKey, Suggestion } from './PromptInput.js';
+import { PromptInput } from './PromptInput.js';
+import type { Option } from './Select.js';
+import { Select } from './Select.js';
+import { FileIndex, appendHistory, transcriptToItems } from './support.js';
+import { SPINNER_FRAMES, VERBS, theme } from './theme.js';
+
+export interface AppProps {
+  agent: Agent;
+  cwd: string;
+  trusted: boolean;
+  extensions: Extensions;
+  mcp: McpManager;
+  hooks: Hooks;
+  settingsSources: string[];
+  initialItems: Item[];
+  initialPrompt?: string;
+  history: string[];
+  allowYolo: boolean;
+  clearInk(): void;
+  onExit(): void;
+}
+
+interface LiveTool {
+  id: string;
+  label: string;
+  progress: string;
+}
+
+interface Picker {
+  title: string;
+  options: Option<unknown>[];
+  initial?: number;
+  resolve(v: unknown): void;
+}
+
+export function App(props: AppProps): React.ReactElement {
+  const { agent, cwd } = props;
+  const app = useApp();
+  const { stdout } = useStdout();
+  const { columns, rows } = useWindowSize();
+  const width = Math.max(20, columns);
+
+  const [items, setItems] = useState<Item[]>(props.initialItems);
+  const [staticKey, setStaticKey] = useState(0);
+  const [input, setInput] = useState<EditState>({ text: '', cursor: 0 });
+  const [busy, setBusy] = useState(false);
+  const [liveText, setLiveText] = useState('');
+  const [liveReasoning, setLiveReasoning] = useState('');
+  const [tools, setTools] = useState<LiveTool[]>([]);
+  const [preparing, setPreparing] = useState<string>();
+  const [status, setStatus] = useState<string>();
+  const [permission, setPermission] = useState<{ req: PermissionRequest; resolve(a: PermissionAnswer): void }>();
+  const [plan, setPlan] = useState<{ plan: string; resolve(a: 'acceptEdits' | 'default' | 'reject'): void }>();
+  const [picker, setPicker] = useState<Picker>();
+  const [mode, setModeState] = useState<PermissionMode>(agent.permissions.mode);
+  const [thinking, setThinkingState] = useState<ThinkingLevel>(agent.thinking);
+  const [model, setModelState] = useState(agent.settings.model ?? '');
+  const [contextTokens, setContextTokens] = useState(agent.contextTokens);
+  const [todos, setTodos] = useState<TodoItem[]>([]);
+  const [showTodos, setShowTodos] = useState(true);
+  const [showThinking, setShowThinking] = useState(agent.settings.showThinking);
+  const [queue, setQueue] = useState<string[]>([]);
+  const [hint, setHint] = useState<string>();
+  const [history, setHistory] = useState(props.history);
+  const [customStatus, setCustomStatus] = useState<string>();
+
+  const pending = useRef('');
+  const firstBlock = useRef(true);
+  const reasoning = useRef('');
+  const reasoningStart = useRef<number | undefined>(undefined);
+  const showThinkingRef = useRef(showThinking);
+  const turnStart = useRef(0);
+  const outChars = useRef(0);
+  const queueRef = useRef<string[]>([]);
+  const busyRef = useRef(false);
+  const usage = useRef<UsageStats>({ promptTokens: 0, completionTokens: 0, requests: 0, generatingMs: 0 });
+  const escAt = useRef(0);
+  const ctrlCAt = useRef(0);
+  const files = useMemo(() => new FileIndex(cwd), [cwd]);
+
+  const add = useCallback((...more: Item[]) => setItems((xs) => [...xs, ...more]), []);
+  const notice = useCallback((level: 'info' | 'warn' | 'error', text: string) => add({ kind: 'notice', id: itemId(), level, text }), [add]);
+
+  const flashHint = useCallback((text: string) => {
+    setHint(text);
+    setTimeout(() => setHint((h) => (h === text ? undefined : h)), 2500);
+  }, []);
+
+  // ------------------------------------------------------------ streaming into the transcript
+
+  const finishThinking = useCallback(() => {
+    if (!reasoning.current.trim()) {
+      reasoning.current = '';
+      reasoningStart.current = undefined;
+      return;
+    }
+    add({ kind: 'thinking', id: itemId(), text: reasoning.current, ms: Date.now() - (reasoningStart.current ?? Date.now()), show: showThinkingRef.current });
+    reasoning.current = '';
+    reasoningStart.current = undefined;
+    setLiveReasoning('');
+  }, [add]);
+
+  const flushText = useCallback(() => {
+    const text = pending.current.trim();
+    if (text) {
+      add({ kind: 'assistant', id: itemId(), text: pending.current.trimEnd().replace(/^\n+/, ''), first: firstBlock.current });
+      firstBlock.current = false;
+    }
+    pending.current = '';
+    setLiveText('');
+  }, [add]);
+
+  useEffect(() => {
+    const ev = agent.events;
+    ev.onText = (delta) => {
+      finishThinking();
+      setPreparing(undefined);
+      outChars.current += delta.length;
+      pending.current += delta;
+      // Print finished paragraphs/blocks for good; only the unfinished tail stays live.
+      const [done, rest] = splitFinishedBlocks(pending.current);
+      if (done.trim()) {
+        add({ kind: 'assistant', id: itemId(), text: done.trimEnd().replace(/^\n+/, ''), first: firstBlock.current });
+        firstBlock.current = false;
+        pending.current = rest;
+      }
+      setLiveText(pending.current);
+    };
+    ev.onReasoning = (delta) => {
+      reasoningStart.current ??= Date.now();
+      reasoning.current += delta;
+      outChars.current += delta.length;
+      setLiveReasoning(reasoning.current);
+    };
+    ev.onAssistantDone = (info) => {
+      finishThinking();
+      flushText();
+      firstBlock.current = true;
+      const u = usage.current;
+      u.requests += 1;
+      u.generatingMs += info.ms;
+      u.promptTokens += info.usage?.prompt_tokens ?? 0;
+      u.completionTokens += info.usage?.completion_tokens ?? Math.ceil((info.text.length + info.reasoning.length) / 3.5);
+    };
+    ev.onToolPreparing = (name) => setPreparing(name);
+    ev.onToolStart = (call) => {
+      setPreparing(undefined);
+      setTools((ts) => [...ts, { id: call.id, label: call.label, progress: '' }]);
+    };
+    ev.onToolProgress = (id, text) =>
+      setTools((ts) => ts.map((t) => (t.id === id ? { ...t, progress: (t.progress + text).split('\n').slice(-4).join('\n').slice(-1000) } : t)));
+    ev.onToolEnd = (call, r) => {
+      setPreparing(undefined);
+      setTools((ts) => ts.filter((t) => t.id !== call.id));
+      const status = r.denied ? 'denied' : r.isError ? 'error' : 'ok';
+      const display = call.name === 'TodoWrite' ? undefined : r.display;
+      add({ kind: 'tool', id: itemId(), label: call.label, status, summary: r.summary ?? (r.isError ? r.output.split('\n')[0].slice(0, 200) : undefined), display });
+    };
+    ev.onNotice = notice;
+    ev.onUsage = (n) => setContextTokens(n);
+    ev.onTodos = (t) => setTodos(t);
+    ev.onModeChange = (m) => setModeState(m);
+    ev.onStatus = (s) => setStatus(s);
+    ev.askPermission = (req) =>
+      new Promise((resolve) => {
+        finishThinking();
+        flushText();
+        setPermission({ req, resolve });
+      });
+    ev.approvePlan = (planText) =>
+      new Promise((resolve) => {
+        add({ kind: 'output', id: itemId(), text: `**Plan**\n\n${planText}`, markdown: true });
+        setPlan({ plan: planText, resolve });
+      });
+  }, [agent, add, notice, finishThinking, flushText]);
+
+  // ------------------------------------------------------------ running prompts
+
+  const runPrompt = useCallback(
+    async (text: string, display?: string) => {
+      add({ kind: 'user', id: itemId(), text: display ?? text });
+      busyRef.current = true;
+      setBusy(true);
+      turnStart.current = Date.now();
+      outChars.current = 0;
+      firstBlock.current = true;
+      try {
+        await agent.runTurn(text);
+      } catch (e) {
+        const err = e as Error;
+        finishThinking();
+        flushText();
+        if (err.name === 'AbortError') notice('warn', 'Interrupted. Tell Hearth what to do instead.');
+        else if (e instanceof ServerUnreachableError)
+          notice('error', `${err.message}\nStart your model server (for example \`ollama serve\` or \`llama-server -m model.gguf\`), or set "serverCommand" in ~/.hearth/settings.json so Hearth starts it for you. /doctor checks the setup.`);
+        else notice('error', err.message);
+      } finally {
+        finishThinking();
+        flushText();
+        setTools([]);
+        setPreparing(undefined);
+        setPermission(undefined);
+        setPlan(undefined);
+        busyRef.current = false;
+        setBusy(false);
+      }
+      const next = queueRef.current.shift();
+      setQueue([...queueRef.current]);
+      if (next !== undefined) void submitRef.current(next);
+    },
+    [agent, add, notice, finishThinking, flushText],
+  );
+
+  const pick = useCallback(<T,>(title: string, options: Option<T>[], initial?: number) => {
+    return new Promise<T | undefined>((resolve) => {
+      setPicker({ title, options: options as Option<unknown>[], initial, resolve: resolve as (v: unknown) => void });
+    });
+  }, []);
+
+  const exit = useCallback(() => {
+    agent.interrupt();
+    void props.mcp.closeAll();
+    app.exit();
+    props.onExit();
+  }, [agent, app, props]);
+
+  const resetScreen = useCallback(
+    (newItems: Item[]) => {
+      props.clearInk();
+      stdout.write('\x1b[2J\x1b[3J\x1b[H');
+      setItems(newItems);
+      setStaticKey((k) => k + 1);
+    },
+    [props, stdout],
+  );
+
+  const commandContext = useCallback(
+    (args: string): CommandContext => ({
+      agent,
+      cwd,
+      args,
+      trusted: props.trusted,
+      extensions: props.extensions,
+      mcp: props.mcp,
+      hooks: props.hooks,
+      memory: loadMemory(cwd),
+      settingsSources: props.settingsSources,
+      usage: usage.current,
+      print: (text, markdown) => add({ kind: 'output', id: itemId(), text, markdown }),
+      notice,
+      pick,
+      submit: (prompt, display) => void runPrompt(prompt, display),
+      clearConversation: () => {
+        agent.clear();
+        agent.session = new Session(cwd);
+        setTodos([]);
+        resetScreen([items[0]].filter((i) => i?.kind === 'banner'));
+        notice('info', 'Started a new conversation. /resume brings back the old one.');
+      },
+      resume: (file) => {
+        const s = loadSession(file);
+        agent.clear();
+        agent.loadMessages(s.messages);
+        agent.session = new Session(cwd, s.id);
+        resetScreen([...[items[0]].filter((i) => i?.kind === 'banner'), ...transcriptToItems(s.transcript, s.toolResults, agent.tools)]);
+        notice('info', 'Resumed the conversation.');
+      },
+      setThinking: (level) => {
+        agent.thinking = level;
+        setThinkingState(level);
+      },
+      setMode: (m) => {
+        agent.setMode(m);
+        setModeState(m);
+      },
+      setModel: (m) => {
+        agent.settings.model = m;
+        agent.refreshSystemPrompt();
+        setModelState(m);
+      },
+      reloadMemory: () => agent.refreshSystemPrompt(),
+      suspend: async (fn) => {
+        await app.suspendTerminal(fn);
+      },
+      exit,
+    }),
+    [agent, cwd, props, add, notice, pick, runPrompt, resetScreen, items, exit, app],
+  );
+
+  const submit = useCallback(
+    async (raw: string) => {
+      const text = raw.trimEnd();
+      if (!text.trim()) return;
+      setInput({ text: '', cursor: 0 });
+      if (history[history.length - 1] !== text) {
+        setHistory((h) => [...h, text]);
+        appendHistory(cwd, text);
+      }
+      if (busyRef.current) {
+        queueRef.current.push(text);
+        setQueue([...queueRef.current]);
+        return;
+      }
+      if (text.startsWith('/')) {
+        const [, name, args = ''] = /^\/(\S+)\s*([\s\S]*)$/.exec(text) ?? [];
+        const builtin = findCommand(name ?? '');
+        if (builtin) {
+          add({ kind: 'user', id: itemId(), text });
+          try {
+            busyRef.current = true;
+            setBusy(true);
+            turnStart.current = Date.now();
+            await builtin.run(commandContext(args));
+          } catch (e) {
+            notice('error', (e as Error).message);
+          } finally {
+            busyRef.current = false;
+            setBusy(false);
+            setStatus(undefined);
+          }
+          return;
+        }
+        const custom = props.extensions.commands.find((c) => c.name === name);
+        if (custom) {
+          const prompt = await expandCommand(custom, args, cwd, props.trusted || custom.source === 'user' || custom.source.startsWith('plugin:'));
+          return runPrompt(prompt, text);
+        }
+        notice('warn', `Unknown command /${name}. Type /help to see the commands.`);
+        return;
+      }
+      if (text.startsWith('!')) {
+        const cmd = text.slice(1).trim();
+        if (!cmd) return;
+        busyRef.current = true;
+        setBusy(true);
+        turnStart.current = Date.now();
+        const r = await exec(cmd, { cwd: agent.ctx.shellCwd, env: agent.settings.env, timeout: 600_000 });
+        busyRef.current = false;
+        setBusy(false);
+        const out = truncateMiddle(r.stdout, 20_000);
+        add({ kind: 'bash', id: itemId(), command: cmd, output: out, code: r.code });
+        agent.addContext(`<bash-input>${cmd}</bash-input>\n<bash-output exit="${r.code}">\n${out}\n</bash-output>\n(The user ran this command themselves; this is for your information.)`);
+        return;
+      }
+      if (text.startsWith('#') && !text.startsWith('##')) {
+        const note = text.slice(1).trim();
+        const file = path.join(cwd, 'AGENTS.md');
+        const prefix = fs.existsSync(file) ? (fs.readFileSync(file, 'utf8').endsWith('\n') ? '' : '\n') : '# Notes for coding agents\n\n';
+        fs.appendFileSync(file, `${prefix}- ${note}\n`);
+        agent.note(`The user added this note to AGENTS.md; follow it: ${note}`);
+        notice('info', `Saved to ${file}`);
+        return;
+      }
+      return runPrompt(text);
+    },
+    [agent, cwd, history, props, add, notice, runPrompt, commandContext],
+  );
+  const submitRef = useRef(submit);
+  submitRef.current = submit;
+
+  // First prompt from the command line.
+  useEffect(() => {
+    if (props.initialPrompt) void submitRef.current(props.initialPrompt);
+    if (!agent.settings.model) {
+      agent.client
+        .resolveModel()
+        .then((m) => {
+          setModelState(m);
+          agent.refreshSystemPrompt();
+        })
+        .catch(() => {
+          /* reported on first use */
+        });
+    }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Custom status line command.
+  useEffect(() => {
+    const cmd = agent.settings.statusLine?.command;
+    if (!cmd) return;
+    let stop = false;
+    const tick = async () => {
+      const input = JSON.stringify({ model, cwd, session_id: agent.session.id, mode, thinking, context_tokens: contextTokens, context_window: agent.settings.contextWindow });
+      const r = await exec(`printf '%s' '${input.replace(/'/g, "'\\''")}' | ${cmd}`, { cwd, timeout: 5000 });
+      if (!stop) setCustomStatus(r.stdout.split('\n')[0]?.trim() || undefined);
+    };
+    void tick();
+    const t = setInterval(tick, 10_000);
+    return () => {
+      stop = true;
+      clearInterval(t);
+    };
+  }, [agent, cwd, model, mode, thinking, contextTokens]);
+
+  // ------------------------------------------------------------ keys
+
+  const onSpecialKey = useCallback(
+    (key: SpecialKey) => {
+      const now = Date.now();
+      switch (key) {
+        case 'escape':
+          if (busyRef.current) {
+            agent.interrupt();
+            return;
+          }
+          if (input.text) {
+            if (now - escAt.current < 800) setInput({ text: '', cursor: 0 });
+            else flashHint('Press Esc again to clear');
+            escAt.current = now;
+          }
+          return;
+        case 'ctrlC':
+          if (busyRef.current) {
+            agent.interrupt();
+            return;
+          }
+          if (input.text) {
+            setInput({ text: '', cursor: 0 });
+            return;
+          }
+          if (now - ctrlCAt.current < 2000) return exit();
+          ctrlCAt.current = now;
+          flashHint('Press Ctrl+C again to exit');
+          return;
+        case 'ctrlD':
+          return exit();
+        case 'shiftTab': {
+          const modes: PermissionMode[] = props.allowYolo ? [...PERMISSION_MODES, 'yolo'] : PERMISSION_MODES;
+          const next = modes[(modes.indexOf(agent.permissions.mode) + 1) % modes.length];
+          agent.setMode(next);
+          setModeState(next);
+          return;
+        }
+        case 'ctrlO': {
+          const v = !showThinkingRef.current;
+          showThinkingRef.current = v;
+          setShowThinking(v);
+          flashHint(v ? 'Thinking will be shown' : 'Thinking will be hidden');
+          return;
+        }
+        case 'ctrlT':
+          setShowTodos((v) => !v);
+          return;
+        case 'ctrlL':
+          setItems((xs) => {
+            props.clearInk();
+            stdout.write('\x1b[2J\x1b[3J\x1b[H');
+            setStaticKey((k) => k + 1);
+            return xs;
+          });
+          return;
+      }
+    },
+    [agent, input.text, exit, flashHint, props, stdout],
+  );
+
+  const commands = useMemo(() => allCommands(props.extensions.commands), [props.extensions.commands]);
+  const getSuggestions = useCallback(
+    (s: EditState): { start: number; items: Suggestion[] } | undefined => {
+      if (s.text.startsWith('/') && !/\s/.test(s.text.slice(0, s.cursor))) {
+        const q = s.text.slice(1, s.cursor).toLowerCase();
+        const matches = commands
+          .filter((c) => c.name.startsWith(q) || c.aliases?.some((a) => a.startsWith(q)) || (q.length > 1 && c.name.includes(q)))
+          .sort((a, b) => Number(!a.name.startsWith(q)) - Number(!b.name.startsWith(q)));
+        if (!matches.length || (matches.length === 1 && matches[0].name === q)) return undefined;
+        return {
+          start: 0,
+          items: matches.map((c) => ({ value: '/' + c.name, label: '/' + c.name + (c.argHint ? ' ' + c.argHint : ''), description: c.description, kind: 'command' })),
+        };
+      }
+      let i = s.cursor;
+      while (i > 0 && !/\s/.test(s.text[i - 1])) i--;
+      const token = s.text.slice(i, s.cursor);
+      if (token.startsWith('@')) {
+        const found = files.search(token.slice(1));
+        if (!found.length) return undefined;
+        return { start: i, items: found.map((f) => ({ value: '@' + f, label: f, kind: 'file' })) };
+      }
+      return undefined;
+    },
+    [commands, files],
+  );
+
+  // ------------------------------------------------------------ layout
+
+  const overlay = !!(permission || plan || picker);
+  const maxLiveRows = Math.max(4, rows - 10);
+  const liveLines = useMemo(() => {
+    if (!liveText.trim()) return [];
+    const rendered = wrapAnsi(renderMarkdown(liveText, width - 2), width - 2, { hard: true, trim: false }).split('\n');
+    return rendered.slice(-Math.max(3, maxLiveRows - 4 - tools.length * 2));
+  }, [liveText, width, maxLiveRows, tools.length]);
+
+  const ctxPct = Math.round((contextTokens / agent.settings.contextWindow) * 100);
+  const modeColor = { default: theme.dim, acceptEdits: theme.edits, plan: theme.plan, auto: theme.auto, yolo: theme.error }[mode];
+  const modeText = mode === 'default' ? '? for shortcuts · shift+tab to change mode' : `${{ acceptEdits: '⏵⏵', plan: '⏸', auto: '◉', yolo: '⚠' }[mode]} ${MODE_LABELS[mode]} on (shift+tab to cycle)`;
+
+  return (
+    <>
+      <Static key={staticKey} items={items}>
+        {(item) => (
+          <Box key={item.id} width={width} flexDirection="column">
+            <ItemView item={item} width={width} />
+          </Box>
+        )}
+      </Static>
+      <Box flexDirection="column" width={width}>
+        {liveReasoning && !liveText ? <LiveThinking text={liveReasoning} start={reasoningStart.current} width={width} show={showThinking} /> : null}
+        {liveLines.length ? (
+          <Box flexDirection="row" marginTop={firstBlock.current ? 1 : 0}>
+            <Text color={theme.accent}>{firstBlock.current ? '● ' : '  '}</Text>
+            <Text>{liveLines.join('\n')}</Text>
+          </Box>
+        ) : null}
+        {tools.map((t) => (
+          <Box key={t.id} flexDirection="column" marginTop={1}>
+            <Box flexDirection="row">
+              <Spinner color={theme.accent} />
+              <Text bold wrap="truncate-end">
+                {' '}
+                {t.label}
+              </Text>
+            </Box>
+            {t.progress.trim() ? (
+              <Box paddingLeft={5}>
+                <Text color={theme.dim} wrap="truncate-end">
+                  {t.progress.trimEnd()}
+                </Text>
+              </Box>
+            ) : null}
+          </Box>
+        ))}
+        {permission ? (
+          <PermissionPrompt
+            req={permission.req}
+            width={width}
+            maxRows={maxLiveRows}
+            onAnswer={(a) => {
+              setPermission(undefined);
+              permission.resolve(a);
+            }}
+          />
+        ) : null}
+        {plan ? (
+          <PlanPrompt
+            plan={plan.plan}
+            width={width}
+            maxRows={maxLiveRows}
+            onAnswer={(a) => {
+              setPlan(undefined);
+              if (a !== 'reject') setModeState(a);
+              plan.resolve(a);
+            }}
+          />
+        ) : null}
+        {picker ? (
+          <Box flexDirection="column" borderStyle="round" borderColor={theme.accent} paddingX={1} marginTop={1}>
+            <Text bold>{picker.title}</Text>
+            <Box marginTop={1}>
+              <Select
+                options={picker.options}
+                initial={picker.initial}
+                limit={Math.max(3, Math.min(12, maxLiveRows - 6))}
+                onSelect={(v) => {
+                  setPicker(undefined);
+                  picker.resolve(v);
+                }}
+                onCancel={() => {
+                  setPicker(undefined);
+                  picker.resolve(undefined);
+                }}
+              />
+            </Box>
+            <Text color={theme.dim}>↑↓ choose · Enter select · Esc cancel</Text>
+          </Box>
+        ) : null}
+        {busy && !overlay ? (
+          <Working start={turnStart.current} chars={outChars} status={status ?? (preparing ? `Writing ${preparing} call` : undefined)} />
+        ) : null}
+        {showTodos && todos.length && (busy || todos.some((t) => t.status !== 'completed')) ? (
+          <Box marginTop={busy ? 0 : 1} paddingLeft={2} flexDirection="column">
+            <Todos todos={todos} />
+          </Box>
+        ) : null}
+        {queue.length ? (
+          <Box flexDirection="column" marginTop={1}>
+            {queue.map((q, i) => (
+              <Text key={i} color={theme.dim} wrap="truncate-end">
+                ⏎ queued: {q}
+              </Text>
+            ))}
+          </Box>
+        ) : null}
+        <Box marginTop={1} flexDirection="column">
+          <PromptInput
+            state={input}
+            onChange={setInput}
+            onSubmit={(t) => void submit(t)}
+            onSpecialKey={onSpecialKey}
+            active={!overlay}
+            history={history}
+            getSuggestions={getSuggestions}
+            placeholder={busy ? 'Type to queue a message…' : 'Ask anything, / for commands, @ to attach files, ! to run a command'}
+            borderColor={mode === 'plan' ? theme.plan : mode === 'yolo' ? theme.error : theme.dim}
+          />
+          <Box flexDirection="row" justifyContent="space-between" paddingX={1}>
+            <Box flexShrink={1}>
+              <Text color={hint ? theme.warning : modeColor} wrap="truncate-end">
+                {hint ?? (input.text === '?' ? 'Type /help for all commands and keys' : modeText)}
+              </Text>
+            </Box>
+            <Box flexShrink={0} marginLeft={2}>
+              <Text color={theme.dim} wrap="truncate-start">
+                {customStatus ?? `${model || 'no model'} · think ${thinking} · `}
+                {customStatus ? null : <Text color={ctxPct > 80 ? theme.error : ctxPct > 60 ? theme.warning : theme.dim}>{ctxPct}% context</Text>}
+              </Text>
+            </Box>
+          </Box>
+        </Box>
+      </Box>
+    </>
+  );
+}
+
+function Spinner({ color }: { color: string }) {
+  const [i, setI] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setI((x) => (x + 1) % SPINNER_FRAMES.length), 120);
+    return () => clearInterval(t);
+  }, []);
+  return <Text color={color}>{SPINNER_FRAMES[i]}</Text>;
+}
+
+function Working({ start, chars, status }: { start: number; chars: React.RefObject<number>; status?: string }) {
+  const [, tick] = useState(0);
+  const verb = useMemo(() => VERBS[Math.floor(Math.random() * VERBS.length)], []);
+  useEffect(() => {
+    const t = setInterval(() => tick((x) => x + 1), 500);
+    return () => clearInterval(t);
+  }, []);
+  const tokens = Math.round((chars.current ?? 0) / 3.5);
+  return (
+    <Box marginTop={1} flexDirection="row">
+      <Spinner color={theme.accent} />
+      <Text color={theme.accent}> {status ?? verb}…</Text>
+      <Text color={theme.dim}>
+        {' '}
+        ({formatDuration(Date.now() - start)}
+        {tokens ? ` · ↓ ${tokens >= 1000 ? (tokens / 1000).toFixed(1) + 'k' : tokens} tokens` : ''} · esc to interrupt)
+      </Text>
+    </Box>
+  );
+}
+
+function LiveThinking({ text, start, width, show }: { text: string; start?: number; width: number; show: boolean }) {
+  const lines = wrapAnsi(text.trim(), width - 4, { hard: true }).split('\n');
+  const tail = lines.slice(-3);
+  return (
+    <Box marginTop={1} flexDirection="column">
+      <Text color={theme.dim} italic>
+        ∴ Thinking{start ? ` (${formatDuration(Date.now() - start)})` : ''}…
+      </Text>
+      {show ? (
+        <Box paddingLeft={2}>
+          <Text color={theme.dim} italic>
+            {tail.join('\n')}
+          </Text>
+        </Box>
+      ) : null}
+    </Box>
+  );
+}

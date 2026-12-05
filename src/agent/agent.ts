@@ -6,7 +6,7 @@ import { saveSetting } from '../config.js';
 import type { Hooks } from '../hooks.js';
 import { ApiError, LlmClient, ServerUnreachableError, estimateTokens } from '../llm/client.js';
 import { parseToolArguments } from '../llm/parse.js';
-import type { Message, ToolCall } from '../llm/types.js';
+import type { Message, ToolCall, Usage } from '../llm/types.js';
 import type { Decision, Permissions } from '../permissions.js';
 import { MODE_LABELS } from '../permissions.js';
 import type { Session } from '../session.js';
@@ -41,7 +41,7 @@ export interface AgentEvents {
   onText?(delta: string): void;
   onReasoning?(delta: string): void;
   /** One model response is complete. */
-  onAssistantDone?(info: { text: string; reasoning: string; ms: number }): void;
+  onAssistantDone?(info: { text: string; reasoning: string; ms: number; usage?: Usage }): void;
   onToolPreparing?(name: string): void;
   onToolStart?(call: ToolCallInfo): void;
   onToolProgress?(id: string, text: string): void;
@@ -217,7 +217,7 @@ export class Agent {
   }
 
   /** Run one user turn to completion. Throws TurnInterrupted if the user pressed Esc. */
-  async runTurn(input: string, opts: { thinking?: ThinkingLevel; hidden?: boolean } = {}): Promise<void> {
+  async runTurn(input: string, opts: { thinking?: ThinkingLevel } = {}): Promise<void> {
     const ac = new AbortController();
     this.running = ac;
     this.ctx.signal = ac.signal;
@@ -226,7 +226,17 @@ export class Agent {
     } finally {
       this.running = undefined;
       this.o.events.onStatus?.(undefined);
+      if (ac.signal.aborted) this.closeInterruptedTurn();
     }
+  }
+
+  /** After Esc, answer any unanswered tool calls and end on an assistant message. */
+  private closeInterruptedTurn(): void {
+    const fixed = repairMessages(this.messages);
+    for (const m of fixed.slice(this.messages.length)) this.o.session.addMessage(m);
+    this.messages = fixed;
+    const last = this.messages[this.messages.length - 1];
+    if (last && last.role !== 'assistant') this.push({ role: 'assistant', content: '[Interrupted by the user]' });
   }
 
   private async turn(input: string, signal: AbortSignal, thinking: ThinkingLevel): Promise<void> {
@@ -278,7 +288,7 @@ export class Agent {
       if (result.usage?.prompt_tokens) this.contextTokens = result.usage.prompt_tokens + (result.usage.completion_tokens ?? 0);
       else this.contextTokens = estimateTokens([{ role: 'system', content: this.systemPrompt() }, ...this.messages]) + Math.ceil(result.content.length / 3.5);
       ev.onUsage?.(this.contextTokens);
-      ev.onAssistantDone?.({ text: streamed, reasoning, ms: Date.now() - started });
+      ev.onAssistantDone?.({ text: streamed, reasoning, ms: Date.now() - started, usage: result.usage });
 
       const calls = result.toolCalls;
       this.push({ role: 'assistant', content: result.content || (calls.length ? null : ''), ...(calls.length ? { tool_calls: calls } : {}) });

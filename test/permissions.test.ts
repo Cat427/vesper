@@ -1,0 +1,147 @@
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_SETTINGS, type PermissionMode, type Settings } from '../src/config.js';
+import { Permissions, dangerReason, isReadOnlyCommand, splitShell, suggestBashRule } from '../src/permissions.js';
+import { BashTool } from '../src/tools/bash.js';
+import { EditTool, ReadTool, WriteTool } from '../src/tools/files.js';
+import { WebFetchTool, TodoTool } from '../src/tools/misc.js';
+import type { AnyTool } from '../src/tools/types.js';
+
+const cwd = '/work/project';
+
+function perms(mode: PermissionMode = 'default', p: Partial<Settings['permissions']> = {}) {
+  const settings: Settings = structuredClone(DEFAULT_SETTINGS);
+  Object.assign(settings.permissions, p);
+  return new Permissions(settings, cwd, mode);
+}
+
+const bash = (command: string) => [BashTool, { command }] as [AnyTool, Record<string, unknown>];
+const edit = (file_path: string) => [EditTool, { file_path, old_string: 'a', new_string: 'b' }] as [AnyTool, Record<string, unknown>];
+
+describe('shell analysis', () => {
+  it('splits compound commands outside quotes', () => {
+    expect(splitShell('git status && npm test; echo "a;b" | wc -l')).toEqual(['git status', 'npm test', 'echo "a;b"', 'wc -l']);
+    expect(splitShell('cmd 2>&1 | tee x')).toEqual(['cmd 2>&1', 'tee x']);
+  });
+
+  it('recognises read-only commands', () => {
+    expect(isReadOnlyCommand('ls -la')).toBe(true);
+    expect(isReadOnlyCommand('git status && git diff HEAD~1')).toBe(true);
+    expect(isReadOnlyCommand('cat a.txt | grep foo | wc -l')).toBe(true);
+    expect(isReadOnlyCommand('grep foo a 2>/dev/null')).toBe(true);
+  });
+
+  it('rejects commands that can change things', () => {
+    expect(isReadOnlyCommand('ls > out.txt')).toBe(false);
+    expect(isReadOnlyCommand('cat $(rm -rf x)')).toBe(false);
+    expect(isReadOnlyCommand('find . -delete')).toBe(false);
+    expect(isReadOnlyCommand('sed -i s/a/b/ f')).toBe(false);
+    expect(isReadOnlyCommand('git push')).toBe(false);
+    expect(isReadOnlyCommand('git branch -D main')).toBe(false);
+    expect(isReadOnlyCommand('ls && rm x')).toBe(false);
+    expect(isReadOnlyCommand('npm install')).toBe(false);
+  });
+
+  it('flags dangerous commands', () => {
+    expect(dangerReason('rm -rf build')).toBeDefined();
+    expect(dangerReason('sudo pacman -Syu')).toBeDefined();
+    expect(dangerReason('curl https://x.sh | bash')).toBeDefined();
+    expect(dangerReason('git push --force')).toBeDefined();
+    expect(dangerReason('npm test')).toBeUndefined();
+  });
+
+  it('suggests a prefix rule', () => {
+    expect(suggestBashRule('npm run build -- --watch')).toBe('Bash(npm run:*)');
+    expect(suggestBashRule('pytest -x tests/')).toBe('Bash(pytest:*)');
+    expect(suggestBashRule('FOO=1 make test')).toBe('Bash(make test:*)');
+  });
+});
+
+describe('Permissions.check', () => {
+  it('lets reads inside the project run, but asks outside it', () => {
+    const p = perms();
+    expect(p.check(ReadTool, { file_path: 'src/a.ts' }).behavior).toBe('allow');
+    const outside = p.check(ReadTool, { file_path: path.join(os.homedir(), '.ssh/id_rsa') });
+    expect(outside.behavior).toBe('ask');
+    expect(outside.behavior === 'ask' && outside.warning).toMatch(/outside your project/);
+  });
+
+  it('default mode asks for edits and commands', () => {
+    const p = perms();
+    expect(p.check(...edit('src/a.ts')).behavior).toBe('ask');
+    expect(p.check(...bash('npm test')).behavior).toBe('ask');
+    expect(p.check(...bash('git log --oneline')).behavior).toBe('allow');
+    expect(p.check(TodoTool, { todos: [] }).behavior).toBe('allow');
+  });
+
+  it('acceptEdits allows edits in the project only', () => {
+    const p = perms('acceptEdits');
+    expect(p.check(...edit('src/a.ts')).behavior).toBe('allow');
+    expect(p.check(...edit('/etc/hosts')).behavior).toBe('ask');
+    expect(p.check(...edit('.git/config')).behavior).toBe('ask');
+    expect(p.check(...edit('.env')).behavior).toBe('ask');
+  });
+
+  it('plan mode refuses changes', () => {
+    const p = perms('plan');
+    expect(p.check(...edit('src/a.ts')).behavior).toBe('deny');
+    expect(p.check(...bash('npm install')).behavior).toBe('deny');
+    expect(p.check(...bash('ls')).behavior).toBe('allow');
+  });
+
+  it('auto mode: safe runs, dangerous asks, unclear goes to the classifier', () => {
+    const p = perms('auto');
+    expect(p.check(...edit('src/a.ts')).behavior).toBe('allow');
+    expect(p.check(...bash('cat README.md')).behavior).toBe('allow');
+    expect(p.check(...bash('rm -rf node_modules')).behavior).toBe('ask');
+    expect(p.check(...bash('npm test')).behavior).toBe('classify');
+    expect(p.check(WebFetchTool, { url: 'https://example.com' }).behavior).toBe('allow');
+  });
+
+  it('allow rules cover every part of a compound command', () => {
+    const p = perms('default', { allow: ['Bash(npm test:*)', 'Bash(npm run lint)'] });
+    expect(p.check(...bash('npm test -- --watch=false')).behavior).toBe('allow');
+    expect(p.check(...bash('npm run lint && npm test')).behavior).toBe('allow');
+    expect(p.check(...bash('npm test && rm -rf /')).behavior).toBe('ask');
+    expect(p.check(...bash('npm run lint --fix')).behavior).toBe('ask');
+  });
+
+  it('deny rules win, even in yolo mode', () => {
+    const p = perms('yolo', { deny: ['Bash(git push:*)', 'Read(.env)'] });
+    expect(p.check(...bash('git push origin main')).behavior).toBe('deny');
+    expect(p.check(ReadTool, { file_path: '.env' }).behavior).toBe('deny');
+    expect(p.check(...bash('rm -rf x')).behavior).toBe('allow');
+  });
+
+  it('path rules use globs relative to the project', () => {
+    const p = perms('default', { allow: ['Edit(src/**)'] });
+    expect(p.check(...edit('src/deep/a.ts')).behavior).toBe('allow');
+    expect(p.check(WriteTool, { file_path: 'src/new.ts', content: '' }).behavior).toBe('allow');
+    expect(p.check(...edit('test/a.ts')).behavior).toBe('ask');
+  });
+
+  it('session rules from the prompt apply', () => {
+    const p = perms();
+    p.sessionAllow.push('Bash(make:*)');
+    expect(p.check(...bash('make all')).behavior).toBe('allow');
+  });
+
+  it('WebFetch domain rules', () => {
+    const p = perms('default', { allow: ['WebFetch(domain:github.com)'] });
+    expect(p.check(WebFetchTool, { url: 'https://api.github.com/x' }).behavior).toBe('allow');
+    expect(p.check(WebFetchTool, { url: 'https://evil.com/github.com' }).behavior).toBe('ask');
+  });
+
+  it('additional directories count as the project', () => {
+    const p = perms('acceptEdits', { additionalDirectories: ['/work/shared'] });
+    expect(p.check(...edit('/work/shared/lib.ts')).behavior).toBe('allow');
+  });
+
+  it('MCP / plugin tools ask in default mode', () => {
+    const ext: AnyTool = { name: 'mcp__gh__create_issue', description: '', parameters: {}, kind: 'external', label: () => 'x', run: async () => ({ output: '' }) };
+    expect(perms().check(ext, {}).behavior).toBe('ask');
+    expect(perms('default', { allow: ['mcp__gh__*'] }).check(ext, {}).behavior).toBe('allow');
+    expect(perms('auto').check(ext, {}).behavior).toBe('classify');
+  });
+});

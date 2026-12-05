@@ -128,20 +128,19 @@ export const BashTool: Tool<BashInput> = {
     if (!output) output = '(no output)';
     const full = notes.length ? `${output}\n\n${notes.join(' ')}` : output;
     const lines = r.stdout.trim() ? r.stdout.trim().split('\n') : [];
+    const first = lines[0]?.slice(0, 200);
     const summary = r.timedOut
       ? 'Timed out'
       : r.interrupted
         ? 'Interrupted'
-        : lines.length
-          ? lines.slice(-1)[0].slice(0, 100) + (lines.length > 1 ? ` (+${lines.length - 1} lines)` : '')
-          : r.code === 0
-            ? 'Done (no output)'
-            : `Exit code ${r.code}`;
+        : first ?? (r.code === 0 ? 'Done (no output)' : `Exit code ${r.code}`);
+    const more = lines.slice(1, 4).map((l) => l.slice(0, 200));
+    if (lines.length > 4) more.push(`… +${lines.length - 4} lines`);
     return {
       output: full,
       isError: r.code !== 0 || r.timedOut || r.interrupted,
       summary,
-      display: lines.length ? { kind: 'text', text: lines.slice(-6).join('\n') } : undefined,
+      display: more.length ? { kind: 'text', text: more.join('\n') } : undefined,
     };
   },
 };
