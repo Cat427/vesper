@@ -1,7 +1,7 @@
 import { Box, Text } from 'ink';
 import React from 'react';
 import type { TodoItem, ToolDisplay } from '../tools/types.js';
-import { renderMarkdown } from './markdown.js';
+import { renderMarkdown, wrapLines } from './markdown.js';
 import { theme } from './theme.js';
 
 /** Something printed for good into the scrollback. */
@@ -24,7 +24,7 @@ export function itemId(): string {
 export function ItemView({ item, width }: { item: Item; width: number }): React.ReactElement {
   switch (item.kind) {
     case 'banner':
-      return <Banner item={item} />;
+      return <Banner item={item} width={width - 2} />;
     case 'user':
       return (
         <Box marginTop={1} flexDirection="row">
@@ -77,7 +77,7 @@ export function ItemView({ item, width }: { item: Item; width: number }): React.
   }
 }
 
-function Banner({ item }: { item: Extract<Item, { kind: 'banner' }> }) {
+function Banner({ item, width }: { item: Extract<Item, { kind: 'banner' }>; width: number }) {
   return (
     <Box flexDirection="column" marginBottom={0}>
       <Box borderStyle="round" borderColor={theme.accent} paddingX={1} flexDirection="column">
@@ -88,12 +88,9 @@ function Banner({ item }: { item: Extract<Item, { kind: 'banner' }> }) {
         <Text color={theme.dim}>{item.subtitle}</Text>
       </Box>
       {item.lines.map((l, i) => (
-        <Box key={i} flexDirection="row">
-          <Text color={l.level === 'warn' ? theme.warning : theme.dim}>{l.level === 'warn' ? '⚠ ' : '  '}</Text>
-          <Box flexShrink={1}>
-            <Text color={l.level === 'warn' ? theme.warning : theme.dim}>{l.text}</Text>
-          </Box>
-        </Box>
+        <Text key={i} color={l.level === 'warn' ? theme.warning : theme.dim}>
+          {wrapLines((l.level === 'warn' ? '⚠ ' : '  ') + l.text, width)}
+        </Text>
       ))}
     </Box>
   );
