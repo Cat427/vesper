@@ -1,0 +1,65 @@
+# Permissions and safety
+
+An agent that can run commands can also break things. Hearth checks every tool call before it runs.
+
+## Modes
+
+Press **Shift+Tab** to cycle, or use `/mode`, `--mode`, `--plan`, `--auto`, `--accept-edits`.
+
+| Mode | Reads and read-only commands | Edits in the project | Other commands | Network |
+|---|---|---|---|---|
+| `default` | run | ask | ask | ask |
+| `acceptEdits` | run | run | ask | ask |
+| `plan` | run | refused | refused | run |
+| `auto` | run | run | safe ones run, risky ones ask, unclear ones go to the safety judge | run |
+| `yolo` (`--yolo` only) | run | run | run | run |
+
+Whatever the mode (except yolo), Hearth **always asks** before:
+- touching files outside the project folder (and folders added with `/add-dir` or `--add-dir`)
+- editing sensitive files: `.git/`, `.env`, `.hearth/settings*.json`, SSH keys, shell startup files
+
+**Read-only commands** (`ls`, `cat`, `grep`, `git status`, `git diff`, `git log` …) run in every mode. A command only counts as read-only if *every* part of it is (`ls && rm x` is not) and it has no output redirect or `$(…)`.
+
+### Plan mode
+
+The model can only look around. When it has a plan it calls `ExitPlanMode`; you see the plan and choose to go ahead (with or without auto-accepting edits) or keep planning.
+
+### Auto mode
+
+Auto mode is for when you want the model to get on with it but still not wreck anything:
+
+1. Reads, read-only commands and edits inside the project run.
+2. Commands matching a list of risky patterns always ask: deleting with `rm -r`/`-f`, `sudo`, `git push`, `git reset --hard`, disk tools, package installs to the system, `curl | sh`, `ssh`, and more. The prompt tells you why.
+3. Everything else goes to the **safety judge**: the model is asked, with thinking off and temperature 0, whether the command is a normal step for what you asked. If it says yes, the command runs; otherwise you're asked, with the judge's reason.
+
+The judge only sees your messages and the command, not the files, so a model can't talk it into something by writing persuasive comments. Turn it off with `"autoMode": {"classifier": false}`; unclear commands then ask. Use `classifierModel` to run the judge on a smaller, faster model.
+
+## Rules
+
+Rules in `permissions.allow`, `permissions.ask` and `permissions.deny` take precedence over the mode. **Deny wins over everything**, even yolo mode.
+
+| Rule | Matches |
+|---|---|
+| `Bash` | every command |
+| `Bash(npm test)` | exactly `npm test` |
+| `Bash(npm run:*)` | commands starting with `npm run` |
+| `Bash(git log*)` | wildcard match |
+| `Edit` | every edit (covers `Write` too) |
+| `Edit(src/**)` | edits under `src/` (paths are relative to the project) |
+| `Read(~/.ssh/**)` | reads of those files (covers `Glob`, `Grep`, `LS`) |
+| `WebFetch(domain:github.com)` | fetches from github.com and its subdomains |
+| `mcp__github__*` | all tools of the `github` MCP server |
+
+For commands joined with `&&`, `;` or `|`, an allow rule must cover **every** part: `Bash(npm test:*)` allows `npm test -- -x` but not `npm test && rm -rf /`.
+
+When Hearth asks, you can answer *Yes*, *Yes, and don't ask again this session*, *Yes, and always allow in this project* (saved to `.hearth/settings.local.json`), *No*, or *No, and tell it what to do instead*.
+
+In print mode (`-p`) nobody can answer, so anything that would ask is refused. Allow what the job needs with `--allow` or a mode.
+
+## Trust
+
+The first time you start Hearth in a folder it asks whether you trust it. Project settings, hooks, plugins, commands and MCP servers can run code, so they only load from trusted folders. Hearth also warns you when you start it in your home folder, the filesystem root or a system folder, and when the folder isn't a git repository (no easy undo).
+
+## Hooks as guards
+
+For rules too complex for patterns, a `PreToolUse` hook can inspect every call and block it. See [plugins.md](plugins.md#hooks).

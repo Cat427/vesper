@@ -23,11 +23,7 @@ export async function classifyAction(
   cwd: string,
   signal?: AbortSignal,
 ): Promise<Verdict> {
-  const userAsks = history
-    .filter((m): m is Extract<Message, { role: 'user' }> => m.role === 'user')
-    .slice(-3)
-    .map((m) => m.content.slice(0, 1500))
-    .join('\n---\n');
+  const userAsks = userRequests(history).slice(-3).join('\n---\n');
   const prompt = `Project folder: ${cwd}
 
 What the user asked (most recent last):
@@ -61,4 +57,21 @@ Input: ${JSON.stringify(action.input, null, 2).slice(0, 3000)}`;
     if ((e as Error).name === 'AbortError' && signal?.aborted) throw e;
     return { decision: 'ask', reason: `The safety check failed (${(e as Error).message}).` };
   }
+}
+
+/**
+ * Only what the user typed. Tool results (sent as user messages in text-tool mode), attached
+ * files and notes are left out, so text inside files can't argue with the judge.
+ */
+export function userRequests(history: Message[]): string[] {
+  const out: string[] = [];
+  for (const m of history) {
+    if (m.role !== 'user') continue;
+    const c = m.content;
+    if (/^<(tool_response|bash-input|hook-feedback)/.test(c) || c.startsWith('This conversation was compacted')) continue;
+    const cut = c.search(/\n\n<(file|folder|system-note|hook-context)[ >]/);
+    const text = (cut >= 0 ? c.slice(0, cut) : c).trim();
+    if (text) out.push(text.slice(0, 1500));
+  }
+  return out;
 }

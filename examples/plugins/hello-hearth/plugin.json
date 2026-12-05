@@ -1,0 +1,5 @@
+{
+  "name": "hello-hearth",
+  "version": "1.0.0",
+  "description": "Example plugin: a slash command, a skill, a hook and a JavaScript tool."
+}
