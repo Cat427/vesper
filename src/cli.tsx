@@ -100,7 +100,9 @@ async function main(): Promise<void> {
   if (values.resume && positionals[0] && findSession(cwd, positionals[0])) resumeId = positionals.shift();
   let prompt = positionals.join(' ').trim();
   if (printMode && !process.stdin.isTTY) {
-    const piped = (await readStdin()).trim();
+    // With a prompt on the command line, stdin is optional extra input: don't wait forever
+    // on a pipe nobody writes to (common when another program starts Hearth).
+    const piped = (await readStdin(prompt ? 300 : undefined)).trim();
     if (piped) prompt = prompt ? `${prompt}\n\n${piped}` : piped;
   }
 
@@ -268,14 +270,30 @@ async function ask<T>(view: (done: (v: T) => void) => React.ReactElement): Promi
 }
 
 /** Read piped input. Async, because readFileSync(0) fails with EAGAIN on non-blocking pipes. */
-async function readStdin(): Promise<string> {
-  const chunks: Buffer[] = [];
-  try {
-    for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
-  } catch {
-    /* no readable stdin */
-  }
-  return Buffer.concat(chunks).toString('utf8');
+async function readStdin(firstDataTimeoutMs?: number): Promise<string> {
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    const stdin = process.stdin;
+    let timer: NodeJS.Timeout | undefined;
+    const finish = () => {
+      if (timer) clearTimeout(timer);
+      stdin.removeAllListeners('data');
+      stdin.removeAllListeners('end');
+      stdin.removeAllListeners('error');
+      stdin.pause();
+      stdin.unref?.();
+      resolve(Buffer.concat(chunks).toString('utf8'));
+    };
+    if (firstDataTimeoutMs !== undefined) timer = setTimeout(finish, firstDataTimeoutMs);
+    stdin.on('data', (c: Buffer) => {
+      // Data is coming: read to the end, however long the writer takes.
+      if (timer) clearTimeout(timer);
+      timer = undefined;
+      chunks.push(c);
+    });
+    stdin.on('end', finish);
+    stdin.on('error', finish);
+  });
 }
 
 function fail(msg: string): never {
@@ -313,7 +331,7 @@ async function printRun(agent: Agent, prompt: string, format: string, mcp: McpMa
   ev.onNotice = (level, text) => process.stderr.write(`${level}: ${text}\n`);
   // Nobody can answer a question in print mode: anything that would ask is refused.
   ev.askPermission = async (req) => {
-    process.stderr.write(`  ⎿  ${req.label} needs permission; refused (allow it with --allow "${req.suggestion ?? req.tool.name}" or a mode like --auto)\n`);
+    process.stderr.write(`  ⎿  ${req.label} needs permission; refused${req.reason ? ` (${req.reason})` : ''}${req.warning ? ` (${req.warning})` : ''}. Allow it with --allow "${req.suggestion ?? req.tool.name}".\n`);
     return { allow: false, feedback: 'This is a non-interactive run, so the user cannot approve this. Do what you can without it, and say what still needs to be done.' };
   };
   let ok = true;

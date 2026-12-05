@@ -3,11 +3,41 @@
 import { highlight, supportsLanguage } from 'cli-highlight';
 import { marked, type Token, type Tokens } from 'marked';
 import stringWidth from 'string-width';
+import wrapAnsi from 'wrap-ansi';
 import { c } from './theme.js';
 
 export function renderMarkdown(text: string, width: number): string {
   const tokens = marked.lexer(text);
-  return renderBlocks(tokens, width).replace(/\n{3,}/g, '\n\n').trimEnd();
+  return wrapLines(renderBlocks(tokens, width).replace(/\n{3,}/g, '\n\n').trimEnd(), width);
+}
+
+// eslint-disable-next-line no-control-regex
+const ANSI = /\x1b\[[0-9;]*m/g;
+
+/**
+ * Wrap every line to `width` ourselves, so no line is ever wider than the terminal (letting
+ * Ink re-wrap styled text can produce lines one column too wide). Continuation lines keep the
+ * line's indent, plus the bullet's width for list items.
+ */
+export function wrapLines(text: string, width: number): string {
+  const w = Math.max(10, width);
+  return text
+    .split('\n')
+    .map((line) => {
+      if (stringWidth(line) <= w) return line;
+      const plain = line.replace(ANSI, '');
+      const lead = /^(\s*(?:[•◦☐☑]|\d+\.|│)?\s*)/.exec(plain)?.[1] ?? '';
+      const indent = ' '.repeat(Math.min(stringWidth(lead), Math.floor(w / 2)));
+      const rows = wrapAnsi(line, w, { hard: true, trim: false, wordWrap: true }).split('\n');
+      const out: string[] = [rows[0].replace(/\s+$/, '')];
+      // Re-wrap the rest at the narrower width so the indent fits.
+      const rest = rows.slice(1).join(' ').replace(/^\s+/, '');
+      if (rest) {
+        for (const r of wrapAnsi(rest, w - indent.length, { hard: true, trim: true }).split('\n')) out.push(indent + r);
+      }
+      return out.join('\n');
+    })
+    .join('\n');
 }
 
 function renderBlocks(tokens: Token[], width: number): string {

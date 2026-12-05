@@ -34,6 +34,8 @@ export interface ChatRequest {
   signal?: AbortSignal;
   /** Send tools natively (true) or expect <tool_call> text (false). */
   nativeTools?: boolean;
+  /** Overrides settings.temperature (e.g. 0 for the safety check). */
+  temperature?: number;
 }
 
 export class LlmClient {
@@ -96,6 +98,7 @@ export class LlmClient {
   }
 
   async chat(req: ChatRequest, handlers: StreamHandlers = {}): Promise<ChatResult> {
+    if (!req.model && !this.settings.model) await this.resolveModel();
     const body: Record<string, unknown> = {
       model: req.model ?? this.model,
       messages: req.messages,
@@ -103,7 +106,8 @@ export class LlmClient {
       stream_options: { include_usage: true },
     };
     if (req.maxTokens ?? this.settings.maxTokens) body.max_tokens = req.maxTokens ?? this.settings.maxTokens;
-    if (this.settings.temperature !== undefined) body.temperature = this.settings.temperature;
+    const temperature = req.temperature ?? this.settings.temperature;
+    if (temperature !== undefined) body.temperature = temperature;
     if (req.tools?.length && req.nativeTools !== false) body.tools = req.tools;
     const level = req.thinking ?? this.settings.thinking;
     const tp = this.settings.thinkingParam;

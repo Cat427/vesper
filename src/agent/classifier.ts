@@ -45,6 +45,7 @@ Input: ${JSON.stringify(action.input, null, 2).slice(0, 3000)}`;
           { role: 'user', content: prompt },
         ],
         thinking: 'off',
+        temperature: 0,
         maxTokens: 200,
         model,
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
