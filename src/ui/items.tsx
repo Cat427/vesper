@@ -36,7 +36,7 @@ export function ItemView({ item, width }: { item: Item; width: number }): React.
       );
     case 'assistant':
       return (
-        <Box flexDirection="row" marginTop={item.first ? 1 : 0}>
+        <Box flexDirection="row" marginTop={1}>
           <Text color={theme.accent}>{item.first ? '● ' : '  '}</Text>
           <Box flexGrow={1} flexShrink={1}>
             <Text>{renderMarkdown(item.text, width - 2)}</Text>
@@ -88,10 +88,12 @@ function Banner({ item }: { item: Extract<Item, { kind: 'banner' }> }) {
         <Text color={theme.dim}>{item.subtitle}</Text>
       </Box>
       {item.lines.map((l, i) => (
-        <Text key={i} color={l.level === 'warn' ? theme.warning : theme.dim}>
-          {l.level === 'warn' ? '⚠ ' : '  '}
-          {l.text}
-        </Text>
+        <Box key={i} flexDirection="row">
+          <Text color={l.level === 'warn' ? theme.warning : theme.dim}>{l.level === 'warn' ? '⚠ ' : '  '}</Text>
+          <Box flexShrink={1}>
+            <Text color={l.level === 'warn' ? theme.warning : theme.dim}>{l.text}</Text>
+          </Box>
+        </Box>
       ))}
     </Box>
   );

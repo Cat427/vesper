@@ -3,7 +3,14 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 export type Reply =
-  | { text?: string; reasoning?: string; toolCalls?: { name: string; args: Record<string, unknown> }[]; usage?: { prompt_tokens: number; completion_tokens: number } }
+  | {
+      text?: string;
+      reasoning?: string;
+      toolCalls?: { name: string; args: Record<string, unknown> }[];
+      usage?: { prompt_tokens: number; completion_tokens: number };
+      /** Milliseconds between streamed chunks, to test slow models. */
+      delayMs?: number;
+    }
   | { status: number; body: string };
 
 export interface FakeServer {
@@ -35,8 +42,19 @@ export async function startFakeServer(replies: Reply[] | ((req: Record<string, u
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       const send = (delta: Record<string, unknown>, finish: string | null = null) =>
         res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
-      for (const piece of chunks(reply.reasoning ?? '', 7)) send({ reasoning_content: piece });
-      for (const piece of chunks(reply.text ?? '', 5)) send({ content: piece });
+      const pause = () => (reply.delayMs ? new Promise((r) => setTimeout(r, reply.delayMs)) : undefined);
+      let closed = false;
+      res.on('close', () => (closed = true));
+      for (const piece of chunks(reply.reasoning ?? '', 7)) {
+        if (closed) return;
+        send({ reasoning_content: piece });
+        await pause();
+      }
+      for (const piece of chunks(reply.text ?? '', 5)) {
+        if (closed) return;
+        send({ content: piece });
+        await pause();
+      }
       (reply.toolCalls ?? []).forEach((c, idx) => {
         const args = JSON.stringify(c.args);
         send({ tool_calls: [{ index: idx, id: `call_${idx}_${i}`, type: 'function', function: { name: c.name, arguments: '' } }] });

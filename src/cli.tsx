@@ -258,6 +258,7 @@ async function ask<T>(view: (done: (v: T) => void) => React.ReactElement): Promi
   const inst = render(
     view((v) => {
       result = v;
+      inst.clear();
       inst.unmount();
     }),
     { exitOnCtrlC: false },

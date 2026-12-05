@@ -419,6 +419,20 @@ export function App(props: AppProps): React.ReactElement {
     };
   }, [agent, cwd, model, mode, thinking, contextTokens]);
 
+  // When the width changes, terminals re-wrap old lines and the live area can't be erased
+  // cleanly any more. Clear the screen and print the conversation again at the new width.
+  const lastWidth = useRef(columns);
+  useEffect(() => {
+    if (columns === lastWidth.current) return;
+    const t = setTimeout(() => {
+      lastWidth.current = columns;
+      props.clearInk();
+      stdout.write('\x1b[2J\x1b[3J\x1b[H');
+      setStaticKey((k) => k + 1);
+    }, 150);
+    return () => clearTimeout(t);
+  }, [columns, props, stdout]);
+
   // ------------------------------------------------------------ keys
 
   const onSpecialKey = useCallback(
@@ -534,7 +548,7 @@ export function App(props: AppProps): React.ReactElement {
       <Box flexDirection="column" width={width}>
         {liveReasoning && !liveText ? <LiveThinking text={liveReasoning} start={reasoningStart.current} width={width} show={showThinking} /> : null}
         {liveLines.length ? (
-          <Box flexDirection="row" marginTop={firstBlock.current ? 1 : 0}>
+          <Box flexDirection="row" marginTop={1}>
             <Text color={theme.accent}>{firstBlock.current ? '● ' : '  '}</Text>
             <Text>{liveLines.join('\n')}</Text>
           </Box>
@@ -627,7 +641,7 @@ export function App(props: AppProps): React.ReactElement {
             active={!overlay}
             history={history}
             getSuggestions={getSuggestions}
-            placeholder={busy ? 'Type to queue a message…' : 'Ask anything, / for commands, @ to attach files, ! to run a command'}
+            placeholder={busy ? 'Type to queue a message…' : columns >= 80 ? 'Ask anything · / commands · @ files · ! shell · # remember' : 'Ask anything · / for commands'}
             borderColor={mode === 'plan' ? theme.plan : mode === 'yolo' ? theme.error : theme.dim}
           />
           <Box flexDirection="row" justifyContent="space-between" paddingX={1}>

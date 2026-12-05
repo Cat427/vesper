@@ -201,7 +201,7 @@ export function PromptInput(p: Props): React.ReactElement {
             const on = it === items[sel];
             return (
               <Box key={it.kind + it.value} flexDirection="row">
-                <Box width={Math.min(32, Math.max(...items.map((x) => x.label.length)) + 2)} flexShrink={0}>
+                <Box width={Math.min(34, Math.max(...items.map((x) => x.label.length)) + 3)} flexShrink={0} paddingRight={2}>
                   <Text color={on ? theme.accent : undefined} bold={on} wrap="truncate-end">
                     {it.label}
                   </Text>
