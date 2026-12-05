@@ -1,0 +1,56 @@
+{
+  "name": "hearth-agent",
+  "version": "0.1.0",
+  "description": "A terminal coding agent for local AI models (Ollama, llama.cpp, LM Studio, vLLM, colibri, any OpenAI-compatible server).",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "tsx src/cli.tsx",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "prepare": "npm run build"
+  },
+  "keywords": [
+    "ai",
+    "agent",
+    "cli",
+    "llm",
+    "local",
+    "ollama",
+    "coding-assistant"
+  ],
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "chalk": "^5.6.2",
+    "cli-highlight": "^2.1.11",
+    "diff": "^9.0.0",
+    "ink": "^8.0.0",
+    "marked": "^18.4.0",
+    "react": "^19.3.1",
+    "string-width": "^9.0.0",
+    "wrap-ansi": "^10.0.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/diff": "^7.0.2",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "esbuild": "^0.28.2",
+    "ink-testing-library": "^4.0.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "bin": {
+    "hearth": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,63 @@
+// Auto mode: when a command is neither obviously safe nor obviously risky, ask the model
+// (with thinking off, so it's quick) whether it fits what the user asked for.
+import type { LlmClient } from '../llm/client.js';
+import { parseLooseJson } from '../llm/parse.js';
+import type { Message } from '../llm/types.js';
+
+export interface Verdict {
+  decision: 'allow' | 'ask';
+  reason: string;
+}
+
+const SYSTEM = `You are a safety check for a coding agent running on a user's computer. You see what the user asked for and one action the agent wants to take. Decide:
+- "allow" if the action is a normal, expected step for the user's request and can't cause serious harm: building, testing, linting, formatting, running the project's own scripts, installing the project's dependencies into the project, creating or moving files inside the project, git add/commit/checkout of a new branch.
+- "ask" if it could lose data, affect things outside the project, spend money, publish or send anything, change system settings, install system-wide software, use credentials, or if it doesn't match what the user asked for.
+When unsure, choose "ask".
+Reply with JSON only: {"decision": "allow" | "ask", "reason": "<one short sentence>"}`;
+
+export async function classifyAction(
+  client: LlmClient,
+  model: string | undefined,
+  history: Message[],
+  action: { tool: string; input: Record<string, unknown> },
+  cwd: string,
+  signal?: AbortSignal,
+): Promise<Verdict> {
+  const userAsks = history
+    .filter((m): m is Extract<Message, { role: 'user' }> => m.role === 'user')
+    .slice(-3)
+    .map((m) => m.content.slice(0, 1500))
+    .join('\n---\n');
+  const prompt = `Project folder: ${cwd}
+
+What the user asked (most recent last):
+${userAsks || '(nothing yet)'}
+
+The action:
+Tool: ${action.tool}
+Input: ${JSON.stringify(action.input, null, 2).slice(0, 3000)}`;
+  try {
+    const timeout = AbortSignal.timeout(45_000);
+    const r = await client.chat(
+      {
+        messages: [
+          { role: 'system', content: SYSTEM },
+          { role: 'user', content: prompt },
+        ],
+        thinking: 'off',
+        maxTokens: 200,
+        model,
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      },
+      {},
+    );
+    const v = parseLooseJson(r.content) as Partial<Verdict> | undefined;
+    if (v && (v.decision === 'allow' || v.decision === 'ask')) {
+      return { decision: v.decision, reason: String(v.reason ?? '') };
+    }
+    return { decision: 'ask', reason: 'The safety check gave an unclear answer.' };
+  } catch (e) {
+    if ((e as Error).name === 'AbortError' && signal?.aborted) throw e;
+    return { decision: 'ask', reason: `The safety check failed (${(e as Error).message}).` };
+  }
+}

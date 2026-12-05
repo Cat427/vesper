@@ -1,0 +1,372 @@
+// Decides whether a tool call may run, must be confirmed by the user, or is refused.
+//
+// Rules (in settings.permissions.allow / ask / deny):
+//   Bash                     every command
+//   Bash(npm test)           exactly this command
+//   Bash(npm run:*)          any command starting with "npm run"
+//   Edit(src/**)             edits to files under src/ (Edit rules cover Write too)
+//   Read(~/.ssh/**)          reads of those files
+//   WebFetch(domain:github.com)
+//   mcp__github__*           tools from an MCP server
+//
+// Modes:
+//   default      reads and read-only commands run; everything else asks
+//   acceptEdits  file edits inside the project also run
+//   plan         read-only: the model explores and writes a plan, nothing changes
+//   auto         edits inside the project and safe commands run; risky ones ask;
+//                unclear ones are judged by the model (see agent/classifier.ts)
+//   yolo         everything runs (only with --yolo); deny rules still apply
+import os from 'node:os';
+import path from 'node:path';
+import type { PermissionMode, Settings } from './config.js';
+import { isInside } from './config.js';
+import { globToRegExp } from './tools/search.js';
+import type { AnyTool } from './tools/types.js';
+import { displayPath, resolvePath, str } from './tools/util.js';
+
+export type Decision =
+  | { behavior: 'allow'; reason?: string }
+  | { behavior: 'deny'; reason: string }
+  | { behavior: 'ask'; reason?: string; warning?: string; suggestion?: string }
+  /** auto mode: not obviously safe or risky; ask the classifier model. */
+  | { behavior: 'classify'; suggestion?: string };
+
+export interface ParsedRule {
+  tool: string;
+  spec?: string;
+}
+
+export function parseRule(rule: string): ParsedRule {
+  const m = /^([^()]+?)\s*(?:\((.*)\))?\s*$/.exec(rule.trim());
+  if (!m) return { tool: rule.trim() };
+  return { tool: m[1], spec: m[2] };
+}
+
+// ---------------------------------------------------------------- shell analysis
+
+/** Split a shell command into simple commands at unquoted ; && || | & and newlines. */
+export function splitShell(cmd: string): string[] {
+  const parts: string[] = [];
+  let cur = '';
+  let quote: string | null = null;
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i];
+    if (quote) {
+      cur += c;
+      if (c === '\\' && quote === '"' && i + 1 < cmd.length) cur += cmd[++i];
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '\\' && i + 1 < cmd.length) {
+      cur += c + cmd[++i];
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      quote = c;
+      cur += c;
+      continue;
+    }
+    if (c === ';' || c === '\n' || c === '|' || c === '&') {
+      if (c === '&' && (cmd[i - 1] === '>' || cmd[i + 1] === '>')) {
+        cur += c; // 2>&1, &>file
+        continue;
+      }
+      if (cur.trim()) parts.push(cur.trim());
+      cur = '';
+      if ((c === '|' || c === '&') && cmd[i + 1] === c) i++;
+      continue;
+    }
+    cur += c;
+  }
+  if (cur.trim()) parts.push(cur.trim());
+  return parts;
+}
+
+/** Drop leading VAR=value assignments and common wrappers. */
+function stripPrefix(seg: string): string {
+  let s = seg.trim();
+  for (;;) {
+    const m = /^([A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)/.exec(s);
+    if (!m) break;
+    s = s.slice(m[1].length);
+  }
+  s = s.replace(/^(time|nice|nohup|timeout\s+\d+[smh]?)\s+/, '');
+  return s;
+}
+
+const READ_ONLY_COMMANDS = new Set([
+  'ls', 'cat', 'head', 'tail', 'less', 'more', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'fd', 'wc', 'pwd', 'echo', 'printf',
+  'which', 'whereis', 'type', 'file', 'stat', 'du', 'df', 'tree', 'sort', 'uniq', 'cut', 'tr', 'diff', 'cmp', 'date',
+  'uname', 'whoami', 'id', 'hostname', 'basename', 'dirname', 'realpath', 'readlink', 'md5sum', 'sha256sum', 'sha1sum',
+  'nl', 'column', 'jq', 'true', 'false', 'test', 'seq', 'ps', 'free', 'uptime', 'lscpu', 'lsblk', 'nproc', 'env', 'printenv',
+  'cd', 'tac', 'rev', 'strings', 'hexdump', 'xxd', 'od', 'man', 'help', 'tldr',
+]);
+
+const GIT_READ_ONLY = new Set(['status', 'diff', 'log', 'show', 'blame', 'rev-parse', 'ls-files', 'describe', 'shortlog', 'reflog', 'grep', 'ls-tree', 'cat-file', 'show-ref', 'merge-base', 'whatchanged']);
+
+/** Commands that can't change anything (no redirects, no command substitution). */
+export function isReadOnlyCommand(cmd: string, extraSafe: string[] = []): boolean {
+  if (/\$\(|`|<\(|>\(/.test(cmd)) return false;
+  // Any output redirect except to /dev/null or fd duplication.
+  const noQuotes = cmd.replace(/"[^"]*"|'[^']*'/g, '""');
+  if (/(^|[^0-9&])>{1,2}(?!\s*&|\s*\/dev\/null)/.test(noQuotes)) return false;
+  return splitShell(cmd).every((seg) => isReadOnlySegment(stripPrefix(seg), extraSafe));
+}
+
+function isReadOnlySegment(seg: string, extraSafe: string[]): boolean {
+  if (extraSafe.some((p) => seg === p || seg.startsWith(p + ' '))) return true;
+  const words = seg.split(/\s+/);
+  const cmd = words[0];
+  if (cmd === 'git') {
+    const sub = words.slice(1).find((w) => !w.startsWith('-'));
+    if (sub === 'branch') return !words.some((w) => /^-[dDmMcC]$|^--(delete|move|copy|set-upstream)/.test(w));
+    if (sub === 'remote') return words.length <= 3 && (words[2] === undefined || words[2] === '-v');
+    if (sub === 'stash') return words[2] === 'list' || words[2] === 'show';
+    if (sub === 'tag') return words.length === 2 || words[2] === '-l' || words[2] === '--list';
+    if (sub === 'config') return words.includes('--get') || words.includes('--list') || words.includes('-l');
+    return sub !== undefined && GIT_READ_ONLY.has(sub);
+  }
+  if (cmd === 'find') return !words.some((w) => ['-exec', '-execdir', '-delete', '-ok', '-okdir', '-fprint', '-fprintf', '-fls'].includes(w));
+  if (cmd === 'sed') return !words.some((w) => /^-[a-zA-Z]*i/.test(w) || w.startsWith('--in-place'));
+  if (cmd === 'sort') return !words.some((w) => w === '-o' || w.startsWith('--output'));
+  if (/^(node|python3?|npm|pnpm|yarn|cargo|go|rustc|java|gcc|clang|deno|bun|tsc|pip3?)$/.test(cmd)) {
+    return words.length === 2 && /^(--version|-v|-V|version)$/.test(words[1]);
+  }
+  if (/^(npm|pnpm|yarn)$/.test(cmd)) return ['ls', 'list', 'view', 'outdated', 'why'].includes(words[1]);
+  return READ_ONLY_COMMANDS.has(cmd);
+}
+
+const DANGEROUS: { re: RegExp; why: string }[] = [
+  { re: /\brm\s+(-[a-zA-Z]*[rRf][a-zA-Z]*\s+)+/, why: 'deletes files recursively or by force' },
+  { re: /\b(sudo|doas|su|pkexec)\b/, why: 'runs as administrator' },
+  { re: /\b(mkfs|fdisk|parted|wipefs|dd)\b/, why: 'can wipe disks' },
+  { re: /\b(shutdown|reboot|poweroff|halt)\b/, why: 'turns off the computer' },
+  { re: /\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(sh|bash|zsh|fish|python3?)\b/, why: 'runs a script from the internet' },
+  { re: /\bgit\s+push\b.*(\s-f\b|--force)/, why: 'force-pushes and can destroy others\' work' },
+  { re: /\bgit\s+push\b/, why: 'publishes commits to a remote' },
+  { re: /\bgit\s+(reset\s+--hard|clean\s+-[a-zA-Z]*f|checkout\s+--\s|restore\s)/, why: 'throws away uncommitted changes' },
+  { re: /\bgit\s+(branch\s+-D|rebase|filter-branch)\b/, why: 'rewrites or deletes git history' },
+  { re: /\bchmod\s+(-R\s+)?[0-7]*777\b|\bchmod\s+-R\b|\bchown\s+-R\b/, why: 'changes permissions of many files' },
+  { re: /\b(npm|pnpm|yarn|cargo|twine|gem)\s+publish\b/, why: 'publishes a package' },
+  { re: /\b(systemctl|service|launchctl)\b/, why: 'controls system services' },
+  { re: /\b(pacman|apt|apt-get|dnf|yum|zypper|brew|yay|paru|snap|flatpak)\s+(-S|-R|install|remove|purge|uninstall|-U)/, why: 'installs or removes system packages' },
+  { re: /\bkill(all)?\b/, why: 'stops running programs' },
+  { re: />\s*\/dev\/(sd|nvme|hd)/, why: 'writes directly to a disk' },
+  { re: /:\(\)\s*\{\s*:\|:&\s*\};:/, why: 'is a fork bomb' },
+  { re: /\b(crontab|at)\b/, why: 'schedules commands' },
+  { re: /\bdocker\s+(rm|rmi|system\s+prune|volume\s+rm)\b/, why: 'deletes containers or data' },
+  { re: /\b(ssh|scp|rsync)\b/, why: 'connects to another machine' },
+  { re: /\b(eval|exec)\s/, why: 'runs generated code' },
+];
+
+export function dangerReason(cmd: string): string | undefined {
+  for (const d of DANGEROUS) if (d.re.test(cmd)) return d.why;
+  return undefined;
+}
+
+/** A sensible "don't ask again" rule for a command, e.g. Bash(npm run:*). */
+export function suggestBashRule(cmd: string): string {
+  const first = stripPrefix(splitShell(cmd)[0] ?? cmd);
+  const words = first.split(/\s+/).filter(Boolean);
+  const keep = words.length > 1 && !words[1].startsWith('-') && !words[1].includes('/') ? 2 : 1;
+  return `Bash(${words.slice(0, keep).join(' ')}:*)`;
+}
+
+// ---------------------------------------------------------------- matching
+
+function wildcard(pattern: string, value: string): boolean {
+  const re = new RegExp('^' + pattern.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$');
+  return re.test(value);
+}
+
+function bashSpecMatches(spec: string, cmd: string): boolean {
+  const c = cmd.trim();
+  if (spec.endsWith(':*')) {
+    const prefix = spec.slice(0, -2).trim();
+    return c === prefix || c.startsWith(prefix + ' ');
+  }
+  if (spec.includes('*')) return wildcard(spec, c);
+  return c === spec.trim();
+}
+
+function pathSpecMatches(spec: string, file: string, cwd: string): boolean {
+  let pattern = spec;
+  if (pattern.startsWith('~/')) pattern = path.join(os.homedir(), pattern.slice(2));
+  let target: string;
+  if (path.isAbsolute(pattern)) target = file;
+  else {
+    pattern = pattern.replace(/^\.\//, '');
+    target = path.relative(cwd, file);
+    if (target.startsWith('..')) return false;
+  }
+  const re = globToRegExp(pattern);
+  return re.test(target) || re.test(target + '/');
+}
+
+const EDIT_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit']);
+const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS']);
+
+export class Permissions {
+  mode: PermissionMode;
+  /** Rules the user allowed for this session from the permission prompt. */
+  sessionAllow: string[] = [];
+  extraDirs: string[] = [];
+
+  constructor(
+    public settings: Settings,
+    public cwd: string,
+    mode?: PermissionMode,
+  ) {
+    this.mode = mode ?? settings.permissions.defaultMode ?? 'default';
+    this.extraDirs = settings.permissions.additionalDirectories.map((d) => resolvePath(d, cwd));
+  }
+
+  workspaceDirs(): string[] {
+    return [this.cwd, ...this.extraDirs];
+  }
+
+  inWorkspace(p: string): boolean {
+    return this.workspaceDirs().some((d) => isInside(p, d));
+  }
+
+  /** Does this rule cover this call? For Bash, every part of a compound command must match. */
+  ruleMatches(rule: string, tool: AnyTool, input: Record<string, unknown>): boolean {
+    const r = parseRule(rule);
+    const nameOk =
+      r.tool === tool.name ||
+      (r.tool === 'Edit' && EDIT_TOOLS.has(tool.name)) ||
+      (r.tool === 'Read' && READ_TOOLS.has(tool.name)) ||
+      (r.tool.includes('*') && wildcard(r.tool, tool.name));
+    if (!nameOk) return false;
+    if (r.spec === undefined || r.spec === '' || r.spec === '*') return true;
+    if (tool.name === 'Bash') {
+      const cmd = str(input.command);
+      return bashSpecMatches(r.spec, cmd) || splitShell(cmd).every((seg) => bashSpecMatches(r.spec!, stripPrefix(seg)));
+    }
+    if (tool.name === 'WebFetch' && r.spec.startsWith('domain:')) {
+      try {
+        const host = new URL(str(input.url)).hostname;
+        const want = r.spec.slice(7);
+        return host === want || host.endsWith('.' + want);
+      } catch {
+        return false;
+      }
+    }
+    const paths = tool.paths?.(input, this.cwd) ?? [];
+    return paths.length > 0 && paths.every((p) => pathSpecMatches(r.spec!, p, this.cwd));
+  }
+
+  private anyMatch(rules: string[], tool: AnyTool, input: Record<string, unknown>): string | undefined {
+    return rules.find((r) => this.ruleMatches(r, tool, input));
+  }
+
+  /** For compound commands, allow if every part is covered by some allow rule. */
+  private bashAllowed(cmd: string, rules: string[]): boolean {
+    if (!rules.length) return false;
+    const segs = splitShell(cmd).map(stripPrefix);
+    return segs.length > 0 && segs.every((seg) => rules.some((rule) => {
+      const r = parseRule(rule);
+      if (r.tool !== 'Bash') return false;
+      return r.spec === undefined || r.spec === '*' || bashSpecMatches(r.spec, seg);
+    }));
+  }
+
+  check(tool: AnyTool, input: Record<string, unknown>): Decision {
+    const { allow, deny, ask } = this.settings.permissions;
+    const denied = this.anyMatch(deny, tool, input);
+    if (denied) return { behavior: 'deny', reason: `Blocked by the rule ${denied} in your settings.` };
+
+    const paths = tool.paths?.(input, this.cwd) ?? [];
+    const outside = paths.filter((p) => !this.inWorkspace(p));
+    const outsideWarning = outside.length
+      ? `${displayPath(outside[0], this.cwd)} is outside your project folder.`
+      : undefined;
+    const sensitive = paths.find((p) => isSensitive(p));
+    const sensitiveWarning = sensitive ? `${displayPath(sensitive, this.cwd)} is a sensitive file (git internals, settings or secrets).` : undefined;
+
+    if (this.mode === 'yolo') return { behavior: 'allow' };
+
+    const askRule = this.anyMatch(ask, tool, input);
+    const allowRules = [...allow, ...this.sessionAllow];
+    const isBash = tool.name === 'Bash';
+    const cmd = isBash ? str(input.command) : '';
+    const allowed = isBash ? this.bashAllowed(cmd, allowRules) : !!this.anyMatch(allowRules, tool, input);
+    const suggestion = this.suggestRule(tool, input);
+
+    if (askRule) return { behavior: 'ask', reason: `Your settings ask before ${askRule}.`, suggestion };
+
+    switch (tool.kind) {
+      case 'read':
+        if (!outside.length || allowed) return { behavior: 'allow' };
+        return { behavior: 'ask', warning: outsideWarning, suggestion };
+      case 'other':
+        return { behavior: 'allow' };
+      case 'edit': {
+        if (this.mode === 'plan') return { behavior: 'deny', reason: planModeReason };
+        if (allowed && !outside.length && !sensitive) return { behavior: 'allow' };
+        if (outside.length || sensitive) return { behavior: 'ask', warning: outsideWarning ?? sensitiveWarning, suggestion: outside.length ? undefined : suggestion };
+        if (this.mode === 'acceptEdits' || this.mode === 'auto') return { behavior: 'allow' };
+        return { behavior: 'ask', suggestion };
+      }
+      case 'exec': {
+        const readOnly = isBash && isReadOnlyCommand(cmd, this.settings.autoMode.safeCommands);
+        if (readOnly) return { behavior: 'allow' };
+        if (this.mode === 'plan') return { behavior: 'deny', reason: planModeReason };
+        const danger = isBash ? dangerReason(cmd) : undefined;
+        if (allowed) return { behavior: 'allow' }; // the user explicitly allowed it
+        if (this.mode === 'auto') {
+          if (danger) return { behavior: 'ask', warning: `This command ${danger}.`, suggestion };
+          return { behavior: 'classify', suggestion };
+        }
+        return { behavior: 'ask', warning: danger ? `This command ${danger}.` : undefined, suggestion };
+      }
+      case 'network':
+        if (allowed) return { behavior: 'allow' };
+        if (this.mode === 'plan' || this.mode === 'auto') return { behavior: 'allow' };
+        return { behavior: 'ask', suggestion };
+      default:
+        if (allowed) return { behavior: 'allow' };
+        if (this.mode === 'auto') return { behavior: 'classify', suggestion };
+        return { behavior: 'ask', suggestion };
+    }
+  }
+
+  suggestRule(tool: AnyTool, input: Record<string, unknown>): string | undefined {
+    if (tool.name === 'Bash') return suggestBashRule(str(input.command));
+    if (EDIT_TOOLS.has(tool.name)) return 'Edit';
+    if (tool.name === 'WebFetch') {
+      try {
+        return `WebFetch(domain:${new URL(str(input.url)).hostname})`;
+      } catch {
+        return undefined;
+      }
+    }
+    if (READ_TOOLS.has(tool.name)) {
+      const p = tool.paths?.(input, this.cwd)[0];
+      return p ? `Read(${path.dirname(p)}/**)` : undefined;
+    }
+    return tool.name;
+  }
+}
+
+const planModeReason =
+  'You are in plan mode, so nothing may be changed yet. Keep exploring with read-only tools, then call ExitPlanMode with your plan.';
+
+export function isSensitive(p: string): boolean {
+  const parts = p.split(path.sep);
+  const base = path.basename(p);
+  if (parts.includes('.git')) return true;
+  if (parts.includes('.hearth') && /^settings(\.local)?\.json$/.test(base)) return true;
+  if (/^\.env(\..*)?$/.test(base) && base !== '.env.example') return true;
+  if (/^(id_rsa|id_ed25519|id_ecdsa)(\.pub)?$/.test(base)) return true;
+  const home = os.homedir();
+  return ['.bashrc', '.zshrc', '.profile', '.bash_profile', '.config/fish/config.fish', '.ssh'].some((f) => isInside(p, path.join(home, f)));
+}
+
+export const MODE_LABELS: Record<PermissionMode, string> = {
+  default: 'ask before changes',
+  acceptEdits: 'accept edits',
+  plan: 'plan mode',
+  auto: 'auto mode',
+  yolo: 'yolo (no checks)',
+};
