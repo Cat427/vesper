@@ -244,14 +244,14 @@ export function directoryWarnings(cwd: string): DirectoryWarning[] {
   const dir = path.resolve(cwd);
   const home = os.homedir();
   if (dir === path.parse(dir).root) {
-    out.push({ level: 'warn', text: 'You started Vesper in the root of the filesystem. It can see your whole system from here. Start it inside a project folder instead.' });
+    out.push({ level: 'warn', text: "You're in the root folder." });
   } else if (dir === home) {
-    out.push({ level: 'warn', text: 'You started Vesper in your home folder. It can read and change everything in it. Start it inside a project folder instead (cd my-project && vesper).' });
+    out.push({ level: 'warn', text: "You're in your home folder." });
   } else if (['/etc', '/usr', '/bin', '/boot', '/var', '/sys', '/proc'].some((p) => dir === p || dir.startsWith(p + '/'))) {
-    out.push({ level: 'warn', text: `You started Vesper in a system folder (${dir}). Changes here can break your system.` });
+    out.push({ level: 'warn', text: `You're in a system folder (${dir}).` });
   }
   if (!findUp(dir, '.git')) {
-    out.push({ level: 'info', text: 'This folder is not a git repository, so there is no easy undo for file changes. Run `git init` first if you want one.' });
+    out.push({ level: 'info', text: 'Not a git repo, so no undo.' });
   }
   return out;
 }

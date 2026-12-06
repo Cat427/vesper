@@ -188,18 +188,18 @@ export function installPlugin(source: string): { ok: boolean; message: string } 
   if (fs.existsSync(local) && fs.statSync(local).isDirectory()) {
     const name = readManifest(local).name || path.basename(local);
     const target = path.join(dir, name);
-    if (fs.existsSync(target)) return { ok: false, message: `A plugin named ${name} is already installed.` };
+    if (fs.existsSync(target)) return { ok: false, message: `${name} is already installed.` };
     fs.symlinkSync(local, target, 'dir');
-    return { ok: true, message: `Linked ${name} from ${local}. Changes in that folder apply right away.` };
+    return { ok: true, message: `Linked ${name} from ${local}.` };
   }
   const repo = /^[\w.-]+\/[\w.-]+$/.test(source) ? `https://github.com/${source}.git` : source;
   const guess = path.basename(repo).replace(/\.git$/, '');
   const target = path.join(dir, guess);
-  if (fs.existsSync(target)) return { ok: false, message: `A plugin named ${guess} is already installed.` };
+  if (fs.existsSync(target)) return { ok: false, message: `${guess} is already installed.` };
   const r = spawnSync('git', ['clone', '--depth', '1', repo, target], { encoding: 'utf8' });
   if (r.status !== 0) return { ok: false, message: `git clone failed:\n${r.stderr}` };
   const name = readManifest(target).name || guess;
-  return { ok: true, message: `Installed ${name} into ${target}. Read its files before you use it: plugins can run code.` };
+  return { ok: true, message: `Installed ${name}.` };
 }
 
 export function removePlugin(name: string): { ok: boolean; message: string } {

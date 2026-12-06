@@ -194,7 +194,7 @@ describe('the model never decides about destroying files (auto mode)', () => {
 
   it('explains why it asks', () => {
     const d = p.check(...bash('rm ~/Documents/taxes.pdf'));
-    expect(d.behavior === 'ask' && d.warning).toMatch(/deletes/);
+    expect(d.behavior === 'ask' && d.warning).toMatch(/deletes/i);
     const o = p.check(...bash('cp a.txt ~/Desktop/'));
     expect(o.behavior === 'ask' && o.warning).toMatch(/outside your project/);
   });

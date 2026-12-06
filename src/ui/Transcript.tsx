@@ -106,7 +106,7 @@ export function Viewport({ items, cache, width, height, offset, onClamp }: { ite
       </Box>
       {showBar ? (
         <Text backgroundColor="#2A2A3A" color={theme.accentSoft} wrap="truncate-end">
-          {` ↓ ${off} ${off === 1 ? 'line' : 'lines'} below · scroll down or PgDn to go back `.padEnd(width)}
+          {` ↓ ${off} ${off === 1 ? 'line' : 'lines'} below · PgDn `.padEnd(width)}
         </Text>
       ) : null}
     </Box>

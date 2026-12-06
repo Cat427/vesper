@@ -142,7 +142,7 @@ const DANGEROUS: { re: RegExp; why: string }[] = [
   { re: /\b(mkfs|fdisk|parted|wipefs|dd)\b/, why: 'can wipe disks' },
   { re: /\b(shutdown|reboot|poweroff|halt)\b/, why: 'turns off the computer' },
   { re: /\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(sh|bash|zsh|fish|python3?)\b/, why: 'runs a script from the internet' },
-  { re: /\bgit\s+push\b.*(\s-f\b|--force)/, why: 'force-pushes and can destroy others\' work' },
+  { re: /\bgit\s+push\b.*(\s-f\b|--force)/, why: 'force-pushes' },
   { re: /\bgit\s+push\b/, why: 'publishes commits to a remote' },
   { re: /\bgit\s+(reset\s+--hard|clean\s+-[a-zA-Z]*f|checkout\s+--\s|restore\s)/, why: 'throws away uncommitted changes' },
   { re: /\bgit\s+(branch\s+-D|rebase|filter-branch)\b/, why: 'rewrites or deletes git history' },
@@ -164,10 +164,10 @@ export function dangerReason(cmd: string): string | undefined {
   for (const seg of splitShell(cmd)) {
     const words = shellWords(stripPrefix(seg));
     const name = path.basename(words[0] ?? '');
-    if (DELETERS.has(name)) return 'deletes or wipes files';
-    if (name === 'find' && words.some((w) => w === '-delete' || w === '-exec' || w === '-execdir')) return 'deletes files or runs commands on them';
-    if (INLINE_CODE[name]?.some((flag) => words.includes(flag))) return 'runs inline code that can\'t be checked';
-    if (/^[gmn]?awk$/.test(name) && words.some((w) => /\bsystem\s*\(|\|\s*"?(sh|bash)/.test(w))) return 'runs inline code that can\'t be checked';
+    if (DELETERS.has(name)) return 'deletes files';
+    if (name === 'find' && words.some((w) => w === '-delete' || w === '-exec' || w === '-execdir')) return 'can delete files or run commands';
+    if (INLINE_CODE[name]?.some((flag) => words.includes(flag))) return 'runs inline code';
+    if (/^[gmn]?awk$/.test(name) && words.some((w) => /\bsystem\s*\(|\|\s*"?(sh|bash)/.test(w))) return 'runs inline code';
   }
   return undefined;
 }
@@ -324,15 +324,15 @@ export class Permissions {
   check(tool: AnyTool, input: Record<string, unknown>): Decision {
     const { allow, deny, ask } = this.settings.permissions;
     const denied = this.anyMatch(deny, tool, input);
-    if (denied) return { behavior: 'deny', reason: `Blocked by the rule ${denied} in your settings.` };
+    if (denied) return { behavior: 'deny', reason: `Blocked by rule ${denied}` };
 
     const paths = tool.paths?.(input, this.cwd) ?? [];
     const outside = paths.filter((p) => !this.inWorkspace(p));
     const outsideWarning = outside.length
-      ? `${displayPath(outside[0], this.cwd)} is outside your project folder.`
+      ? `${displayPath(outside[0], this.cwd)} is outside your project`
       : undefined;
     const sensitive = paths.find((p) => isSensitive(p));
-    const sensitiveWarning = sensitive ? `${displayPath(sensitive, this.cwd)} is a sensitive file (git internals, settings or secrets).` : undefined;
+    const sensitiveWarning = sensitive ? `${displayPath(sensitive, this.cwd)} is a sensitive file` : undefined;
 
     if (this.mode === 'yolo') return { behavior: 'allow' };
 
@@ -343,7 +343,7 @@ export class Permissions {
     const allowed = isBash ? this.bashAllowed(cmd, allowRules) : !!this.anyMatch(allowRules, tool, input);
     const suggestion = this.suggestRule(tool, input);
 
-    if (askRule) return { behavior: 'ask', reason: `Your settings ask before ${askRule}.`, suggestion };
+    if (askRule) return { behavior: 'ask', reason: `Rule ${askRule} says ask`, suggestion };
 
     switch (tool.kind) {
       case 'read':
@@ -360,14 +360,14 @@ export class Permissions {
       }
       case 'exec': {
         const outside = isBash ? outsidePath(cmd, (p) => this.inWorkspace(p), this.cwd) : undefined;
-        const outsideNote = outside ? `This command uses ${outside}, which is outside your project folder.` : undefined;
+        const outsideNote = outside ? `Uses ${outside}, outside your project` : undefined;
         const readOnly = isBash && isReadOnlyCommand(cmd, this.settings.autoMode.safeCommands);
         if (readOnly && !outside) return { behavior: 'allow' };
         if (this.mode === 'plan' && !readOnly) return { behavior: 'deny', reason: planModeReason };
         if (allowed) return { behavior: 'allow' }; // the user explicitly allowed it
         if (readOnly) return { behavior: 'ask', warning: outsideNote, suggestion };
         const danger = isBash ? dangerReason(cmd) : undefined;
-        const warning = danger ? `This command ${danger}.` : outsideNote;
+        const warning = danger ? danger[0].toUpperCase() + danger.slice(1) : outsideNote;
         // Deleting, touching files outside the project and unreadable inline code always ask:
         // the model's judgment is only used for commands that stay inside the project.
         if (this.mode === 'auto' && !warning) return { behavior: 'classify', suggestion };

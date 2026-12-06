@@ -40,11 +40,11 @@ export function PermissionPrompt({ req, width, maxRows, onAnswer }: { req: Permi
 
   const options: { label: string; value: Choice; hint?: string }[] = [{ label: 'Yes', value: 'yes' }];
   if (req.suggestion) {
-    options.push({ label: `Yes, and don't ask again this session for ${req.suggestion}`, value: 'session' });
-    options.push({ label: `Yes, and always allow ${req.suggestion} in this project`, value: 'project' });
+    options.push({ label: `Yes, allow ${req.suggestion} this session`, value: 'session' });
+    options.push({ label: `Yes, always allow ${req.suggestion} here`, value: 'project' });
   }
   options.push({ label: 'No', value: 'no', hint: '(esc)' });
-  options.push({ label: 'No, and tell it what to do instead', value: 'feedback' });
+  options.push({ label: 'No, and say what to do', value: 'feedback' });
 
   const onSelect = (v: Choice) => {
     if (v === 'yes') onAnswer({ allow: true });
@@ -77,7 +77,7 @@ export function PermissionPrompt({ req, width, maxRows, onAnswer }: { req: Permi
       {req.reason ? <Text color={theme.dim}>{req.reason}</Text> : null}
       {typing ? (
         <Box flexDirection="column" marginTop={1}>
-          <Text>What should it do instead? (Enter to send, empty just stops)</Text>
+          <Text>What should it do instead?</Text>
           <Box borderStyle="round" borderColor={theme.dim} paddingX={1}>
             <Text>
               {feedback}
@@ -103,19 +103,19 @@ function clipLines(text: string, max: number): string {
 export function PlanPrompt({ plan, width, maxRows, onAnswer }: { plan: string; width: number; maxRows: number; onAnswer(a: 'acceptEdits' | 'default' | 'reject'): void }) {
   const rendered = renderMarkdown(plan, width - 4).split('\n');
   const max = Math.max(5, maxRows - 9);
-  const shown = rendered.length > max ? [...rendered.slice(0, max), `… ${rendered.length - max} more lines (the full plan is in the transcript)`] : rendered;
+  const shown = rendered.length > max ? [...rendered.slice(0, max), `… ${rendered.length - max} more lines`] : rendered;
   return (
     <Box flexDirection="column" borderStyle="round" borderColor={theme.plan} paddingX={1} marginTop={1}>
       <Text bold color={theme.plan}>
-        Here is the plan. Go ahead?
+        Go ahead with this plan?
       </Text>
       <Box marginY={1}>
         <Text>{shown.join('\n')}</Text>
       </Box>
       <Select<'acceptEdits' | 'default' | 'reject'>
         options={[
-          { label: 'Yes, and accept edits automatically', value: 'acceptEdits' },
-          { label: 'Yes, but ask before each edit', value: 'default' },
+          { label: 'Yes, auto-accept edits', value: 'acceptEdits' },
+          { label: 'Yes, ask before edits', value: 'default' },
           { label: 'No, keep planning', value: 'reject', hint: '(esc)' },
         ]}
         onSelect={onAnswer}

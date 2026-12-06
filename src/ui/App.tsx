@@ -242,9 +242,9 @@ export function App(props: AppProps): React.ReactElement {
         outcome = err.name === 'AbortError' ? 'interrupted' : 'oops';
         finishThinking();
         flushText();
-        if (err.name === 'AbortError') notice('warn', 'Interrupted. Tell Vesper what to do instead.');
+        if (err.name === 'AbortError') notice('warn', 'Interrupted');
         else if (e instanceof ServerUnreachableError)
-          notice('error', `${err.message}\nStart your model server (for example \`ollama serve\` or \`llama-server -m model.gguf\`), or set "serverCommand" in ~/.vesper/settings.json so Vesper starts it for you. /doctor checks the setup.`);
+          notice('error', `${err.message}\nIs it running? /doctor can help.`);
         else notice('error', err.message);
       } finally {
         finishThinking();
@@ -297,7 +297,7 @@ export function App(props: AppProps): React.ReactElement {
     (question: string) => {
       const q = question.trim();
       if (!q) {
-        notice('info', 'Usage: /btw <question>. Ask something on the side; Vesper keeps working.');
+        notice('info', 'Usage: /btw <question>');
         return;
       }
       btwAbort.current?.abort();
@@ -346,7 +346,7 @@ export function App(props: AppProps): React.ReactElement {
         agent.session = new Session(cwd);
         setTodos([]);
         resetScreen(freshBanner(items));
-        notice('info', 'Started a new conversation. /resume brings back the old one.');
+        notice('info', 'New conversation');
       },
       resume: (file) => {
         const s = loadSession(file);
@@ -354,7 +354,7 @@ export function App(props: AppProps): React.ReactElement {
         agent.loadMessages(s.messages);
         agent.session = new Session(cwd, s.id);
         resetScreen([...freshBanner(items), ...transcriptToItems(s.transcript, s.toolResults, agent.tools)]);
-        notice('info', 'Resumed the conversation.');
+        notice('info', 'Resumed');
       },
       setThinking: (level) => {
         agent.thinking = level;
@@ -431,7 +431,7 @@ export function App(props: AppProps): React.ReactElement {
           const prompt = await expandCommand(custom, args, cwd, props.trusted || custom.source === 'user' || custom.source.startsWith('plugin:'));
           return runPrompt(prompt, text);
         }
-        notice('warn', `Unknown command /${name}. Type /help to see the commands.`);
+        notice('warn', `Unknown command /${name}`);
         return;
       }
       if (text.startsWith('!')) {
@@ -534,7 +534,7 @@ export function App(props: AppProps): React.ReactElement {
           }
           if (input.text) {
             if (now - escAt.current < 800) setInput({ text: '', cursor: 0 });
-            else flashHint('Press Esc again to clear');
+            else flashHint('Esc again to clear');
             escAt.current = now;
           }
           return;
@@ -549,7 +549,7 @@ export function App(props: AppProps): React.ReactElement {
           }
           if (now - ctrlCAt.current < 2000) return exit();
           ctrlCAt.current = now;
-          flashHint('Press Ctrl+C again to exit');
+          flashHint('Ctrl+C again to quit');
           return;
         case 'ctrlD':
           return exit();
@@ -564,7 +564,7 @@ export function App(props: AppProps): React.ReactElement {
           const v = !showThinkingRef.current;
           showThinkingRef.current = v;
           setShowThinking(v);
-          flashHint(v ? 'Thinking will be shown' : 'Thinking will be hidden');
+          flashHint(v ? 'Thinking shown' : 'Thinking hidden');
           return;
         }
         case 'ctrlT':
@@ -676,7 +676,7 @@ export function App(props: AppProps): React.ReactElement {
 
   const ctxPct = Math.round((contextTokens / agent.settings.contextWindow) * 100);
   const modeColor = { default: theme.dim, acceptEdits: theme.edits, plan: theme.plan, auto: theme.auto, yolo: theme.error }[mode];
-  const modeText = mode === 'default' ? '? for shortcuts · shift+tab to change mode' : `${{ acceptEdits: '⏵⏵', plan: '⏸', auto: '◉', yolo: '⚠' }[mode]} ${MODE_LABELS[mode]} on (shift+tab to cycle)`;
+  const modeText = mode === 'default' ? '? for shortcuts' : `${{ acceptEdits: '⏵⏵', plan: '⏸', auto: '◉', yolo: '⚠' }[mode]} ${MODE_LABELS[mode]} on`;
 
   const bottom = (
   <Box flexDirection="column" width={width}>
@@ -784,7 +784,7 @@ export function App(props: AppProps): React.ReactElement {
       <Box flexDirection="row" justifyContent="space-between" paddingX={1}>
         <Box flexShrink={1}>
           <Text color={hint ? theme.warning : modeColor} wrap="truncate-end">
-            {hint ?? (input.text === '?' ? 'Type /help for all commands and keys' : modeText)}
+            {hint ?? (input.text === '?' ? '/help for commands and keys' : modeText)}
           </Text>
         </Box>
         <Box flexShrink={0} marginLeft={2}>
@@ -847,7 +847,7 @@ function BtwBox({ btw, width, maxRows }: { btw: { question: string; answer: stri
       {shown.length ? <Text color={btw.error ? theme.error : undefined}>{shown.join('\n')}</Text> : null}
       <Box flexDirection="row">
         {btw.done ? null : <Spinner color={theme.auto} />}
-        <Text color={theme.dim}>{btw.done ? 'esc to close · not saved to the conversation' : ' answering on the side…'}</Text>
+        <Text color={theme.dim}>{btw.done ? 'esc to close' : ' answering…'}</Text>
       </Box>
     </Box>
   );

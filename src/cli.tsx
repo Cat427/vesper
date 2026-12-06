@@ -182,7 +182,7 @@ async function main(): Promise<void> {
       if (sessions.length) {
         const file = await ask<string | undefined>((done) => <ResumePicker sessions={sessions} onDone={done} />, fullscreen);
         if (file) resumed = loadSession(file);
-      } else console.error('No earlier conversations in this folder; starting a new one.');
+      } else console.error('No earlier conversations here.');
     }
   }
   session = new Session(cwd, resumed?.id);
@@ -223,13 +223,13 @@ async function main(): Promise<void> {
   // ---------------------------------------------------------- interactive
   const bannerLines: { text: string; level?: 'warn' | 'info' }[] = [];
   for (const w of warnings) bannerLines.push({ text: w.text, level: w.level });
-  if (yolo) bannerLines.push({ level: 'warn', text: 'yolo mode: every command and edit runs without asking. Only use this in a throwaway folder or container.' });
+  if (yolo) bannerLines.push({ level: 'warn', text: 'yolo mode: nothing asks first.' });
   for (const e of [...loaded.errors, ...ext.errors]) bannerLines.push({ level: 'warn', text: e });
   for (const s of mcp.servers.filter((x) => x.status === 'failed')) bannerLines.push({ level: 'warn', text: `MCP server ${s.name} failed: ${s.error}` });
   if (!fs.existsSync(userSettingsPath())) {
-    bannerLines.push({ text: `No settings yet; using ${settings.baseUrl}. Run \`vesper config set baseUrl <url>\` to point at your server.` });
+    bannerLines.push({ text: 'Set your server: vesper config set baseUrl <url>' });
   }
-  bannerLines.push({ text: '/help for commands · shift+tab to switch modes · esc to interrupt' });
+  bannerLines.push({ text: '/help for commands' });
   const banner: Item = {
     kind: 'banner',
     tagline: pickTagline(),
@@ -268,7 +268,7 @@ async function main(): Promise<void> {
   );
   await instance.waitUntilExit();
   if (exiting && agent.messages.length) {
-    console.log(`\nResume this conversation with: vesper --resume ${agent.session.id.slice(0, 8)}`);
+    console.log(`\nResume: vesper --resume ${agent.session.id.slice(0, 8)}`);
   }
   process.exit(0);
 }
@@ -350,7 +350,7 @@ async function printRun(agent: Agent, prompt: string, format: string, mcp: McpMa
   ev.onNotice = (level, text) => process.stderr.write(`${level}: ${text}\n`);
   // Nobody can answer a question in print mode: anything that would ask is refused.
   ev.askPermission = async (req) => {
-    process.stderr.write(`  ⎿  ${req.label} needs permission; refused${req.reason ? ` (${req.reason})` : ''}${req.warning ? ` (${req.warning})` : ''}. Allow it with --allow "${req.suggestion ?? req.tool.name}".\n`);
+    process.stderr.write(`  ⎿  refused: ${req.label}${req.warning ? ` (${req.warning})` : ''}. Allow with --allow "${req.suggestion ?? req.tool.name}"\n`);
     return { allow: false, feedback: 'This is a non-interactive run, so the user cannot approve this. Do what you can without it, and say what still needs to be done.' };
   };
   let ok = true;
@@ -359,7 +359,7 @@ async function printRun(agent: Agent, prompt: string, format: string, mcp: McpMa
     await agent.runTurn(prompt);
   } catch (e) {
     ok = false;
-    const msg = e instanceof ServerUnreachableError ? `${(e as Error).message} Start your model server first.` : (e as Error).message;
+    const msg = e instanceof ServerUnreachableError ? (e as Error).message : (e as Error).message;
     if (format === 'text') process.stderr.write(`error: ${msg}\n`);
     else out({ type: 'error', error: msg });
   }
@@ -395,7 +395,7 @@ function pluginCommand(args: string[]): void {
   }
   const settings = loadSettings(process.cwd(), isTrusted(process.cwd())).settings;
   const plugins = listPlugins(process.cwd(), isTrusted(process.cwd()), settings);
-  if (!plugins.length) console.log('No plugins installed. Install one with: vesper plugin install <git-url | owner/repo | folder>');
+  if (!plugins.length) console.log('No plugins. vesper plugin install <git-url | owner/repo | folder>');
   for (const p of plugins) console.log(`${p.enabled ? '●' : '○'} ${p.name}${p.version ? ' ' + p.version : ''}  ${p.description ?? ''}  [${p.contents.join(', ')}]  ${p.dir}`);
 }
 
@@ -430,7 +430,7 @@ function configCommand(args: string[]): void {
   if (sub === 'path') return void console.log(file);
   console.log(`Settings file: ${file}\n`);
   console.log(JSON.stringify(cur, null, 2));
-  console.log('\nChange with: vesper config set <key> <value>   e.g. vesper config set baseUrl http://127.0.0.1:11434/v1');
+  console.log('\nvesper config set <key> <value>');
 }
 
 function setPath(obj: Record<string, unknown>, key: string, value: unknown): void {

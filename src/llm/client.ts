@@ -13,7 +13,7 @@ export class ServerUnreachableError extends Error {
 
 export class ApiError extends Error {
   constructor(public status: number, public body: string) {
-    super(`The model server answered ${status}: ${body.slice(0, 500)}`);
+    super(`Server error ${status}: ${body.slice(0, 500)}`);
   }
 }
 
@@ -73,7 +73,7 @@ export class LlmClient {
   async resolveModel(): Promise<string> {
     if (this.settings.model) return this.settings.model;
     const models = await this.listModels();
-    if (!models.length) throw new Error('The server lists no models. Set one with --model or in ~/.vesper/settings.json.');
+    if (!models.length) throw new Error('Server lists no models. Set one with --model');
     this.settings.model = models[0];
     return models[0];
   }
@@ -82,7 +82,7 @@ export class LlmClient {
   async startServer(onStatus?: (s: string) => void, timeoutMs = 180_000): Promise<boolean> {
     const cmd = this.settings.serverCommand;
     if (!cmd) return false;
-    onStatus?.(`Starting the model server: ${cmd}`);
+    onStatus?.(`Starting server: ${cmd}`);
     const child = spawn(process.env.SHELL || 'sh', ['-c', cmd], { detached: true, stdio: 'ignore' });
     child.unref();
     const end = Date.now() + timeoutMs;

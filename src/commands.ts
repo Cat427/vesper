@@ -75,7 +75,7 @@ export const BUILTIN_COMMANDS: SlashCommand[] = [
   {
     name: 'help',
     aliases: ['?'],
-    description: 'Show commands and keyboard shortcuts',
+    description: 'Commands and keys',
     run(ctx) {
       const cmds = allCommands(ctx.extensions.commands)
         .map((c) => `- \`/${c.name}${c.argHint ? ' ' + c.argHint : ''}\` ${c.description}`)
@@ -91,7 +91,7 @@ export const BUILTIN_COMMANDS: SlashCommand[] = [
           ]
             .map((l) => `- ${l}`)
             .join('\n') +
-          `\n\n## Prompt tricks\n- \`@path/to/file\` attaches a file\n- \`!command\` runs a shell command yourself and shows the output to the model\n- \`#note\` saves a note to AGENTS.md\n- \`think hard\` or \`ultrathink\` raises the thinking level for one message`,
+          `\n\n## Prompt tricks\n- \`@path/to/file\` attaches a file\n- \`!cmd\` runs a shell command\n- \`#note\` saves a note to AGENTS.md\n- \`think hard\` / \`ultrathink\` thinks harder once`,
         true,
       );
     },
@@ -99,7 +99,7 @@ export const BUILTIN_COMMANDS: SlashCommand[] = [
   {
     name: 'btw',
     argHint: '<question>',
-    description: 'Ask a quick side question; works while Vesper is busy and is not added to the conversation',
+    description: 'Side question (not saved)',
     run(ctx) {
       ctx.btw(ctx.args);
     },
@@ -107,7 +107,7 @@ export const BUILTIN_COMMANDS: SlashCommand[] = [
   {
     name: 'clear',
     aliases: ['new', 'reset'],
-    description: 'Start a new conversation (the old one can be resumed)',
+    description: 'New conversation',
     run(ctx) {
       ctx.clearConversation();
     },
@@ -115,12 +115,12 @@ export const BUILTIN_COMMANDS: SlashCommand[] = [
   {
     name: 'compact',
     argHint: '[what to focus on]',
-    description: 'Summarize the conversation to free up context',
+    description: 'Summarize to free up context',
     async run(ctx) {
       const before = ctx.agent.contextTokens;
-      ctx.notice('info', 'Summarizing the conversation…');
+      ctx.notice('info', 'Summarizing…');
       const summary = await ctx.agent.compact(ctx.args || undefined);
-      ctx.print(`**Compacted** (${k(before)} → ${k(ctx.agent.contextTokens)} tokens). Summary:\n\n${summary}`, true);
+      ctx.print(`**Compacted** (${k(before)} → ${k(ctx.agent.contextTokens)} tokens)\n\n${summary}`, true);
     },
   },
   {
@@ -137,7 +137,7 @@ export const BUILTIN_COMMANDS: SlashCommand[] = [
           ctx.notice('error', (e as Error).message);
           return;
         }
-        if (!models.length) return ctx.notice('warn', 'The server lists no models. Use /model <name>.');
+        if (!models.length) return ctx.notice('warn', 'Server lists no models. Use /model <name>');
         const cur = ctx.agent.settings.model;
         const picked = await ctx.pick(
           'Choose a model',
@@ -149,14 +149,14 @@ export const BUILTIN_COMMANDS: SlashCommand[] = [
       }
       ctx.setModel(name);
       saveSetting('user', ctx.cwd, { model: name });
-      ctx.notice('info', `Model set to ${name} (saved in ~/.vesper/settings.json).`);
+      ctx.notice('info', `Model: ${name}`);
     },
   },
   {
     name: 'think',
     aliases: ['thinking', 'effort'],
     argHint: '[off|low|medium|high|max]',
-    description: 'Set how much the model thinks before answering',
+    description: 'Set thinking level',
     async run(ctx) {
       let level = ctx.args.trim() as ThinkingLevel;
       if (!level) {
@@ -175,13 +175,13 @@ export const BUILTIN_COMMANDS: SlashCommand[] = [
       }
       if (!THINKING_LEVELS.includes(level)) return ctx.notice('error', `Unknown level "${level}". Use: ${THINKING_LEVELS.join(', ')}.`);
       ctx.setThinking(level);
-      ctx.notice('info', `Thinking: ${level}. (Set "thinking" in settings.json to change the default.)`);
+      ctx.notice('info', `Thinking: ${level}`);
     },
   },
   {
     name: 'mode',
     argHint: '[default|acceptEdits|plan|auto]',
-    description: 'Choose how much Vesper may do without asking',
+    description: 'Set permission mode',
     async run(ctx) {
       let mode = ctx.args.trim() as PermissionMode;
       if (!mode) {
@@ -200,7 +200,7 @@ export const BUILTIN_COMMANDS: SlashCommand[] = [
   {
     name: 'plan',
     argHint: '[task]',
-    description: 'Turn on plan mode (optionally with a task to plan)',
+    description: 'Plan before changing anything',
     run(ctx) {
       ctx.setMode(ctx.agent.permissions.mode === 'plan' && !ctx.args ? 'default' : 'plan');
       if (ctx.args.trim()) ctx.submit(ctx.args.trim());
@@ -209,13 +209,13 @@ export const BUILTIN_COMMANDS: SlashCommand[] = [
   {
     name: 'permissions',
     aliases: ['allowed-tools'],
-    description: 'Show the permission mode and rules',
+    description: 'Permission rules',
     run(ctx) {
       const p = ctx.agent.permissions;
       const s = ctx.agent.settings.permissions;
       const list = (xs: string[]) => (xs.length ? xs.map((x) => `- \`${x}\``).join('\n') : '- (none)');
       ctx.print(
-        `**Mode:** ${p.mode} (${MODE_LABELS[p.mode]})\n\n**Allow**\n${list(s.allow)}\n\n**Ask**\n${list(s.ask)}\n\n**Deny**\n${list(s.deny)}\n\n**Allowed this session**\n${list(p.sessionAllow)}\n\n**Folders Vesper may work in**\n${list(p.workspaceDirs())}\n\nEdit rules in \`~/.vesper/settings.json\` or \`.vesper/settings.json\` under \`permissions\`.`,
+        `**Mode:** ${p.mode} (${MODE_LABELS[p.mode]})\n\n**Allow**\n${list(s.allow)}\n\n**Ask**\n${list(s.ask)}\n\n**Deny**\n${list(s.deny)}\n\n**Allowed this session**\n${list(p.sessionAllow)}\n\n**Folders Vesper may work in**\n${list(p.workspaceDirs())}`,
         true,
       );
     },
@@ -223,22 +223,22 @@ export const BUILTIN_COMMANDS: SlashCommand[] = [
   {
     name: 'add-dir',
     argHint: '<path>',
-    description: 'Let Vesper work in another folder too',
+    description: 'Add a folder to work in',
     run(ctx) {
       const dir = resolvePath(ctx.args.trim(), ctx.cwd);
-      if (!ctx.args.trim() || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return ctx.notice('error', 'Give a folder that exists: /add-dir ../other-project');
+      if (!ctx.args.trim() || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return ctx.notice('error', 'Folder not found');
       ctx.agent.permissions.extraDirs.push(dir);
       ctx.agent.note(`The user added the folder ${dir}; you may read and change files there too.`);
-      ctx.notice('info', `Added ${dir} for this session.`);
+      ctx.notice('info', `Added ${dir}`);
     },
   },
   {
     name: 'resume',
     aliases: ['continue'],
-    description: 'Go back to an earlier conversation in this folder',
+    description: 'Resume a conversation',
     async run(ctx) {
       const sessions = listSessions(ctx.cwd).filter((s) => s.id !== ctx.agent.session.id);
-      if (!sessions.length) return ctx.notice('info', 'No earlier conversations in this folder.');
+      if (!sessions.length) return ctx.notice('info', 'No earlier conversations here');
       const picked = await ctx.pick(
         'Resume a conversation',
         sessions.map((s) => ({ label: s.title, value: s.file, hint: `${timeAgo(s.modified)} · ${s.messageCount} messages` })),
@@ -248,7 +248,7 @@ export const BUILTIN_COMMANDS: SlashCommand[] = [
   },
   {
     name: 'init',
-    description: 'Write an AGENTS.md describing this project for the model',
+    description: 'Write AGENTS.md for this project',
     run(ctx) {
       const exists = fs.existsSync(path.join(ctx.cwd, 'AGENTS.md'));
       ctx.submit(
@@ -265,24 +265,24 @@ Don't list every file or repeat generic advice. Look at README, package/build fi
   },
   {
     name: 'memory',
-    description: 'Show or edit the instruction files (AGENTS.md)',
+    description: 'Edit AGENTS.md',
     async run(ctx) {
       const projectFile = path.join(ctx.cwd, 'AGENTS.md');
       const userFile = path.join(vesperHome(), 'AGENTS.md');
       const loaded = ctx.memory.map((m) => `- ${m.path} (${m.scope}, ${m.content.length} chars)`).join('\n') || '- (none yet)';
-      const choice = await ctx.pick(`Loaded instruction files:\n${loaded}\n\nOpen one in your editor:`, [
-        { label: 'Project: AGENTS.md', value: projectFile, hint: 'shared with everyone working on this project' },
-        { label: 'User: ~/.vesper/AGENTS.md', value: userFile, hint: 'your preferences, for every project' },
+      const choice = await ctx.pick(`Loaded:\n${loaded}\n\nOpen in editor:`, [
+        { label: 'Project: AGENTS.md', value: projectFile, hint: 'shared' },
+        { label: 'User: ~/.vesper/AGENTS.md', value: userFile, hint: 'all projects' },
       ]);
       if (!choice) return;
       await ctx.suspend(() => openInEditor(choice));
       ctx.reloadMemory();
-      ctx.notice('info', `Saved. The model will see the change in the next conversation (or after /clear).`);
+      ctx.notice('info', 'Saved (applies after /clear)');
     },
   },
   {
     name: 'context',
-    description: 'Show how full the context window is',
+    description: 'Context usage',
     run(ctx) {
       const a = ctx.agent;
       const win = a.settings.contextWindow;
@@ -293,7 +293,7 @@ Don't list every file or repeat generic advice. Look at README, package/build fi
       ctx.print(
         `\`${bar(used / win)}\` ${k(used)} / ${k(win)} tokens (${Math.round((used / win) * 100)}%)\n\n` +
           `- System prompt and instructions: ~${k(sys)}\n- Tool definitions (${a.tools.length} tools): ~${k(tools)}\n- Messages (${a.messages.length}): ~${k(msgs)}\n- Free: ~${k(Math.max(0, win - used))}\n\n` +
-          `Auto-compact at ${Math.round(a.settings.autoCompactThreshold * 100)}%${a.settings.autoCompact ? '' : ' (off)'}. Change the window size with "contextWindow" in settings.json to match your server.`,
+          `Auto-compact at ${Math.round(a.settings.autoCompactThreshold * 100)}%${a.settings.autoCompact ? '' : ' (off)'}`,
         true,
       );
     },
@@ -301,16 +301,16 @@ Don't list every file or repeat generic advice. Look at README, package/build fi
   {
     name: 'usage',
     aliases: ['cost', 'stats'],
-    description: 'Tokens used and generation speed this session',
+    description: 'Tokens and speed',
     run(ctx) {
       const u = ctx.usage;
       const tps = u.generatingMs ? (u.completionTokens / (u.generatingMs / 1000)).toFixed(1) : '–';
-      ctx.print(`- Requests: ${u.requests}\n- Prompt tokens: ${k(u.promptTokens)}\n- Generated tokens: ${k(u.completionTokens)}\n- Average speed: ${tps} tokens/s\n- Cost: $0.00, it's your own computer ✦`, true);
+      ctx.print(`- Requests: ${u.requests}\n- Prompt tokens: ${k(u.promptTokens)}\n- Generated tokens: ${k(u.completionTokens)}\n- Average speed: ${tps} tokens/s\n- Cost: $0.00 ✦`, true);
     },
   },
   {
     name: 'status',
-    description: 'Version, model, server and what is loaded',
+    description: 'Status',
     async run(ctx) {
       const a = ctx.agent;
       let server = 'reachable';
@@ -323,7 +323,7 @@ Don't list every file or repeat generic advice. Look at README, package/build fi
       ctx.print(
         [
           `- Vesper ${VERSION}`,
-          `- Folder: ${ctx.cwd}${ctx.trusted ? '' : ' (not trusted: project settings are ignored)'}`,
+          `- Folder: ${ctx.cwd}${ctx.trusted ? '' : ' (not trusted)'}`,
           `- Server: ${a.settings.baseUrl}, ${server}`,
           `- Model: ${a.settings.model ?? '(server default)'} · thinking ${a.thinking} · tools ${a.textTools ? 'as text' : 'native'}`,
           `- Mode: ${MODE_LABELS[a.permissions.mode]}`,
@@ -341,7 +341,7 @@ Don't list every file or repeat generic advice. Look at README, package/build fi
   },
   {
     name: 'doctor',
-    description: 'Check that the model server, tool calls and helpers work',
+    description: 'Check your setup',
     async run(ctx) {
       const a = ctx.agent;
       const lines: string[] = [];
@@ -351,13 +351,13 @@ Don't list every file or repeat generic advice. Look at README, package/build fi
         models = await a.client.listModels();
         lines.push(`${ok(true)} Server at ${a.settings.baseUrl} answers (${models.length} models)`);
       } catch (e) {
-        lines.push(`${ok(false)} Server: ${(e as Error).message}${a.settings.serverCommand ? '' : '\n   Tip: set "serverCommand" in ~/.vesper/settings.json so Vesper can start it for you.'}`);
+        lines.push(`${ok(false)} Server: ${(e as Error).message}${a.settings.serverCommand ? '' : '\n   Set "serverCommand" to start it automatically.'}`);
       }
       if (models.length && a.settings.model && !models.includes(a.settings.model)) {
-        lines.push(`${ok(false)} The model "${a.settings.model}" is not in the server's list: ${models.slice(0, 5).join(', ')}`);
+        lines.push(`${ok(false)} Model "${a.settings.model}" not on server (has: ${models.slice(0, 5).join(', ')})`);
       }
       if (models.length) {
-        ctx.notice('info', 'Testing a tool call (this takes a few seconds)…');
+        ctx.notice('info', 'Testing tool calls…');
         try {
           const r = await a.client.chat({
             messages: [{ role: 'user', content: 'Call the ping tool with message "hi". Do not write anything else.' }],
@@ -368,14 +368,14 @@ Don't list every file or repeat generic advice. Look at README, package/build fi
             signal: AbortSignal.timeout(120_000),
           });
           const called = r.toolCalls.some((c) => c.function.name === 'ping');
-          lines.push(`${ok(called)} Tool calling ${called ? 'works' : `didn't work (the model answered: ${JSON.stringify(r.content.slice(0, 120))}). Try "toolCallFormat": "text" in settings.`}`);
-          if (r.usage) lines.push(`${ok(true)} The server reports token usage`);
+          lines.push(`${ok(called)} Tool calling ${called ? 'works' : `failed. Try "toolCallFormat": "text"`}`);
+          if (r.usage) lines.push(`${ok(true)} Token usage reported`);
         } catch (e) {
           lines.push(`${ok(false)} Tool-call test failed: ${(e as Error).message}`);
         }
       }
       const has = (cmd: string) => spawnSync(cmd, ['--version'], { stdio: 'ignore' }).status === 0;
-      lines.push(`${ok(has('rg'))} ripgrep ${has('rg') ? 'found (fast search)' : 'not found: search is slower. Install ripgrep.'}`);
+      lines.push(`${ok(has('rg'))} ripgrep ${has('rg') ? 'found (fast search)' : 'not found (slower search)'}`);
       lines.push(`${ok(has('git'))} git ${has('git') ? 'found' : 'not found'}`);
       lines.push(`${ok(Number(process.versions.node.split('.')[0]) >= 22)} Node ${process.versions.node}`);
       for (const s of ctx.mcp.servers) lines.push(`${ok(s.status === 'connected' || s.status === 'disabled')} MCP ${s.name}: ${s.status}${s.error ? ` (${s.error})` : ''}`);
@@ -385,9 +385,9 @@ Don't list every file or repeat generic advice. Look at README, package/build fi
   },
   {
     name: 'mcp',
-    description: 'Show MCP servers and their tools',
+    description: 'MCP servers',
     run(ctx) {
-      if (!ctx.mcp.servers.length) return ctx.print('No MCP servers configured. Add them under "mcpServers" in settings.json or a .mcp.json file. See docs/mcp.md.');
+      if (!ctx.mcp.servers.length) return ctx.print('No MCP servers');
       ctx.print(
         ctx.mcp.servers
           .map((s) => `**${s.name}**: ${s.status}${s.error ? ` (${s.error})` : ''}${s.tools.length ? '\n' + s.tools.map((t) => `  - ${t.name}`).join('\n') : ''}`)
@@ -400,13 +400,13 @@ Don't list every file or repeat generic advice. Look at README, package/build fi
     name: 'plugin',
     aliases: ['plugins'],
     argHint: '[install <git-url|owner/repo|path> | remove <name> | enable <name> | disable <name>]',
-    description: 'List, install or remove plugins',
+    description: 'Manage plugins',
     run(ctx) {
       const [sub, ...rest] = ctx.args.trim().split(/\s+/);
       const arg = rest.join(' ');
       if (sub === 'install' && arg) {
         const r = installPlugin(arg);
-        return ctx.notice(r.ok ? 'info' : 'error', r.message + (r.ok ? ' Restart Vesper to load it.' : ''));
+        return ctx.notice(r.ok ? 'info' : 'error', r.message + (r.ok ? ' Restart to load it.' : ''));
       }
       if ((sub === 'remove' || sub === 'uninstall') && arg) {
         const r = removePlugin(arg);
@@ -414,10 +414,10 @@ Don't list every file or repeat generic advice. Look at README, package/build fi
       }
       if ((sub === 'enable' || sub === 'disable') && arg) {
         saveSetting('user', ctx.cwd, { enabledPlugins: { [arg]: sub === 'enable' } });
-        return ctx.notice('info', `${arg} ${sub}d. Restart Vesper to apply.`);
+        return ctx.notice('info', `${arg} ${sub}d (restart to apply)`);
       }
       const plugins = listPlugins(ctx.cwd, ctx.trusted, ctx.agent.settings);
-      if (!plugins.length) return ctx.print('No plugins installed. Install one with `/plugin install owner/repo`, or see docs/plugins.md to write your own.', true);
+      if (!plugins.length) return ctx.print('No plugins. `/plugin install owner/repo`', true);
       ctx.print(
         plugins
           .map((p) => `- **${p.name}**${p.version ? ` ${p.version}` : ''} ${p.enabled ? '' : '(disabled) '}— ${p.description ?? ''} _[${p.contents.join(', ') || 'empty'}; ${p.scope}]_`)
@@ -428,23 +428,23 @@ Don't list every file or repeat generic advice. Look at README, package/build fi
   },
   {
     name: 'skills',
-    description: 'List available skills',
+    description: 'Skills',
     run(ctx) {
       const s = ctx.extensions.skills;
-      ctx.print(s.length ? s.map((x) => `- **${x.name}** (${x.source}): ${x.description}`).join('\n') : 'No skills. Put a folder with a SKILL.md in ~/.vesper/skills/ or .vesper/skills/.', true);
+      ctx.print(s.length ? s.map((x) => `- **${x.name}** (${x.source}): ${x.description}`).join('\n') : 'No skills', true);
     },
   },
   {
     name: 'hooks',
-    description: 'List configured hooks',
+    description: 'Hooks',
     run(ctx) {
       const h = ctx.hooks.list();
-      ctx.print(h.length ? h.map((x) => `- **${x.event}** \`${x.matcher}\` → \`${x.command}\``).join('\n') : 'No hooks. See docs/hooks.md.', true);
+      ctx.print(h.length ? h.map((x) => `- **${x.event}** \`${x.matcher}\` → \`${x.command}\``).join('\n') : 'No hooks', true);
     },
   },
   {
     name: 'todos',
-    description: 'Show the current todo list',
+    description: 'Todo list',
     run(ctx) {
       const t = ctx.agent.ctx.todos;
       ctx.print(t.length ? t.map((x) => `- [${x.status === 'completed' ? 'x' : ' '}] ${x.status === 'in_progress' ? '**' + x.content + '**' : x.content}`).join('\n') : 'No todos.', true);
@@ -453,7 +453,7 @@ Don't list every file or repeat generic advice. Look at README, package/build fi
   {
     name: 'export',
     argHint: '[file]',
-    description: 'Save the conversation as a markdown file',
+    description: 'Save as markdown',
     run(ctx) {
       const file = resolvePath(ctx.args.trim() || `vesper-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.md`, ctx.cwd);
       const md = ctx.agent.messages
@@ -475,7 +475,7 @@ Don't list every file or repeat generic advice. Look at README, package/build fi
   {
     name: 'config',
     aliases: ['settings'],
-    description: 'Show the settings in use and where they come from',
+    description: 'Settings',
     run(ctx) {
       const s = { ...ctx.agent.settings, apiKey: ctx.agent.settings.apiKey ? '(set)' : undefined };
       ctx.print(`Settings files (later ones win):\n${ctx.settingsSources.map((f) => `- ${f}`).join('\n') || '- none, using defaults'}\n\n\`\`\`json\n${JSON.stringify(s, null, 2)}\n\`\`\``, true);
@@ -484,7 +484,7 @@ Don't list every file or repeat generic advice. Look at README, package/build fi
   {
     name: 'exit',
     aliases: ['quit', 'q'],
-    description: 'Quit Vesper',
+    description: 'Quit',
     run(ctx) {
       ctx.exit();
     },

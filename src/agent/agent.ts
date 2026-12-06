@@ -246,7 +246,7 @@ export class Agent {
       const h = await this.o.hooks.run('UserPromptSubmit', { prompt: input });
       h.warnings.forEach((w) => ev.onNotice?.('warn', w));
       if (h.blocked) {
-        ev.onNotice?.('warn', `A hook blocked this prompt: ${h.reason}`);
+        ev.onNotice?.('warn', `Blocked by hook: ${h.reason}`);
         return;
       }
       if (h.context) text += `\n\n<hook-context>\n${h.context}\n</hook-context>`;
@@ -294,7 +294,7 @@ export class Agent {
       this.push({ role: 'assistant', content: result.content || (calls.length ? null : ''), ...(calls.length ? { tool_calls: calls } : {}) });
 
       if (!calls.length) {
-        if (result.finishReason === 'length') ev.onNotice?.('warn', 'The answer was cut off because it hit the token limit.');
+        if (result.finishReason === 'length') ev.onNotice?.('warn', 'Cut off (token limit)');
         if (this.o.hooks.has('Stop')) {
           const h = await this.o.hooks.run('Stop', { last_message: result.content });
           if (h.blocked && h.reason) {
@@ -330,7 +330,7 @@ export class Agent {
           if (await this.client.startServer((s) => this.o.events.onNotice?.('info', s))) continue;
         }
         if (e instanceof ApiError && attempt === 0 && !this.textTools && this.settings.toolCallFormat === 'auto' && e.status >= 400 && e.status < 500 && /tool/i.test(e.body)) {
-          this.o.events.onNotice?.('info', 'This server does not support native tool calls; switching to text tool calls.');
+          this.o.events.onNotice?.('info', 'Switched to text tool calls');
           this.textTools = true;
           this.refreshSystemPrompt();
           this.messages = toTextToolHistory(this.messages);
@@ -403,7 +403,7 @@ export class Agent {
 
     // 2. Permission check.
     let decision: Decision = hookPermission === 'allow' ? { behavior: 'allow' } : this.o.permissions.check(tool, input);
-    if (hookPermission === 'ask' && decision.behavior !== 'deny') decision = { behavior: 'ask', reason: 'A hook asked for confirmation.' };
+    if (hookPermission === 'ask' && decision.behavior !== 'deny') decision = { behavior: 'ask', reason: 'A hook asked to confirm' };
     if (decision.behavior === 'classify') {
       ev.onStatus?.('Checking safety');
       const v = await classifyAction(this.client, this.settings.classifierModel, this.messages, { tool: tool.name, input }, this.o.cwd, signal);
@@ -430,7 +430,7 @@ export class Agent {
             ? `The user said no to this action and said: ${answer.feedback}`
             : 'The user said no to this action. Stop and wait for them to tell you how to continue.',
           isError: true,
-          summary: answer.feedback ? `Refused: ${answer.feedback}` : 'Refused by you',
+          summary: answer.feedback ? `Refused: ${answer.feedback}` : 'Refused',
           denied: true,
         };
         ev.onToolEnd?.(info, r);
@@ -488,7 +488,7 @@ export class Agent {
       if (cut) this.contextTokens = estimateTokens([{ role: 'system', content: this.systemPrompt() }, ...this.messages]);
     }
     if (this.settings.autoCompact && this.contextTokens > window * this.settings.autoCompactThreshold) {
-      this.o.events.onNotice?.('info', `The conversation is near the context limit (${Math.round((this.contextTokens / window) * 100)}%), so it's being summarized.`);
+      this.o.events.onNotice?.('info', `Context ${Math.round((this.contextTokens / window) * 100)}% full, summarizing…`);
       await this.compact(undefined, signal);
     }
   }

@@ -32,7 +32,7 @@ describe('directory warnings', () => {
   });
   it('notes a folder without git', () => {
     const d = fs.mkdtempSync(path.join(os.tmpdir(), 'vesper-nogit-'));
-    expect(directoryWarnings(d).some((w) => /not a git repository/.test(w.text))).toBe(true);
+    expect(directoryWarnings(d).some((w) => /not a git repo/i.test(w.text))).toBe(true);
     fs.rmSync(d, { recursive: true });
   });
 });
