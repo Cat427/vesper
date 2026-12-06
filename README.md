@@ -42,6 +42,7 @@ Vesper reads your code, edits files, runs commands and checks its own work, usin
 - **MCP servers** give the model extra tools.
 - **Made for small context windows.** Old tool output is trimmed and the conversation is summarized automatically before it overflows.
 - **Works with any model.** It uses native tool calling when the server supports it, and falls back to text tool calls (`<tool_call>` tags) when it doesn't. Inline `<think>` blocks are shown as thinking.
+- **A little star** sits on the input box and keeps you company: it waves hello, talks while the reply streams in, flaps its arms while tools run, looks up with a "!" when Vesper needs your answer, cheers when a reply is done and naps if you leave it alone. `vesper config set buddy false` hides it.
 - **Scripting:** `vesper -p "question"` answers once, with text, JSON or streaming JSON output.
 
 ## Install

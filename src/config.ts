@@ -60,6 +60,8 @@ export interface Settings {
   showThinking: boolean;
   /** Take over the whole terminal like a full-screen app; your terminal comes back as it was on exit. */
   fullscreen: boolean;
+  /** The little star that sits on the input box and reacts to what Vesper is doing. */
+  buddy: boolean;
   /** Inline mode only: start on a blank screen (old output moves up into the scrollback). */
   clearOnStart: boolean;
   /** native = OpenAI tool calls, text = tools described in the prompt and parsed from <tool_call> tags, auto = try native then fall back. */
@@ -98,6 +100,7 @@ export const DEFAULT_SETTINGS: Settings = {
   thinkingParam: 'both',
   showThinking: true,
   fullscreen: true,
+  buddy: true,
   clearOnStart: true,
   toolCallFormat: 'auto',
   autoCompact: true,

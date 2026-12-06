@@ -1,6 +1,8 @@
 import chalk from 'chalk';
 import { Box, Text, useInput, usePaste } from 'ink';
 import React, { useRef, useState } from 'react';
+import type { BuddyState } from './Buddy.js';
+import { BuddyEdge } from './Buddy.js';
 import * as E from './editor.js';
 import { theme } from './theme.js';
 
@@ -24,6 +26,9 @@ interface Props {
   getSuggestions(s: E.EditState): { start: number; items: Suggestion[] } | undefined;
   placeholder?: string;
   borderColor?: string;
+  /** Show the star sitting on the box's top edge (needs width). */
+  buddy?: BuddyState;
+  width?: number;
 }
 
 const PASTE_COLLAPSE_CHARS = 800;
@@ -176,11 +181,13 @@ export function PromptInput(p: Props): React.ReactElement {
   );
 
   const lines = renderWithCursor(s, p.active);
+  const perch = !!p.buddy && !!p.width;
   const prefixChar = s.text.startsWith('!') ? '!' : s.text.startsWith('#') ? '#' : '›';
   const prefixColor = prefixChar === '!' ? theme.accent : prefixChar === '#' ? theme.info : theme.user;
   return (
     <Box flexDirection="column">
-      <Box borderStyle="round" borderColor={p.borderColor ?? theme.dim} paddingX={1} flexDirection="row">
+      {perch ? <BuddyEdge state={p.buddy!} width={p.width!} borderColor={p.borderColor ?? theme.dim} /> : null}
+      <Box borderStyle="round" borderTop={!perch} borderColor={p.borderColor ?? theme.dim} paddingX={1} flexDirection="row">
         <Text color={prefixColor} bold>
           {prefixChar}{' '}
         </Text>

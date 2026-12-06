@@ -88,4 +88,5 @@ export const TIPS = [
   'Hold Shift while dragging to select text (Vesper uses the mouse wheel for scrolling).',
   'Scroll with the mouse wheel or PgUp/PgDn; new output won\'t move you while you read.',
   'vesper --inline draws in your normal terminal instead of full screen.',
+  'Leave the star alone for a couple of minutes and it falls asleep.',
 ];

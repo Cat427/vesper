@@ -31,6 +31,8 @@ import type { Option } from './Select.js';
 import { Select } from './Select.js';
 import { FileIndex, appendHistory, transcriptToItems } from './support.js';
 import { pickTagline } from './taglines.js';
+import type { Activity, BuddyEvent } from './Buddy.js';
+import { BUDDY_MIN_WIDTH, SLEEP_AFTER_MS } from './Buddy.js';
 import { LineCache, Viewport, setMouse, useMouseWheel } from './Transcript.js';
 import { SPINNER_FRAMES, TIPS, VERBS, theme } from './theme.js';
 
@@ -106,6 +108,11 @@ export function App(props: AppProps): React.ReactElement {
   const viewportRef = useRef(null);
   const viewport = useBoxMetrics(viewportRef);
   const [suspended, setSuspended] = useState(false);
+  // The star on the input box: a short reaction to the last thing that happened, and when.
+  const [buddyEvent, setBuddyEvent] = useState<{ kind: BuddyEvent; at: number } | undefined>(() => ({ kind: 'hello', at: Date.now() }));
+  const [lastActive, setLastActive] = useState(() => Date.now());
+  const lastActiveRef = useRef(lastActive);
+  const react = useCallback((kind: BuddyEvent) => setBuddyEvent({ kind, at: Date.now() }), []);
 
   const pending = useRef('');
   const firstBlock = useRef(true);
@@ -227,10 +234,12 @@ export function App(props: AppProps): React.ReactElement {
       turnStart.current = Date.now();
       outChars.current = 0;
       firstBlock.current = true;
+      let outcome: BuddyEvent = 'done';
       try {
         await agent.runTurn(text);
       } catch (e) {
         const err = e as Error;
+        outcome = err.name === 'AbortError' ? 'interrupted' : 'oops';
         finishThinking();
         flushText();
         if (err.name === 'AbortError') notice('warn', 'Interrupted. Tell Vesper what to do instead.');
@@ -246,12 +255,13 @@ export function App(props: AppProps): React.ReactElement {
         setPlan(undefined);
         busyRef.current = false;
         setBusy(false);
+        react(outcome);
       }
       const next = queueRef.current.shift();
       setQueue([...queueRef.current]);
       if (next !== undefined) void submitRef.current(next);
     },
-    [agent, add, notice, finishThinking, flushText],
+    [agent, add, notice, finishThinking, flushText, react],
   );
 
   const pick = useCallback(<T,>(title: string, options: Option<T>[], initial?: number) => {
@@ -633,6 +643,28 @@ export function App(props: AppProps): React.ReactElement {
   }, [items, props.fullscreen, lineCache, width]);
 
   const overlay = !!(permission || plan || picker);
+
+  // Anything happening keeps the star awake; typing after a long quiet spell startles it.
+  useEffect(() => {
+    const now = Date.now();
+    if (input.text && now - lastActiveRef.current > SLEEP_AFTER_MS) react('wake');
+    lastActiveRef.current = now;
+    setLastActive(now);
+  }, [input.text, busy, items.length, overlay, react]);
+  const activity: Activity = overlay
+    ? 'alert'
+    : busy
+      ? tools.length || preparing
+        ? 'working'
+        : liveText.trim()
+          ? 'talking'
+          : 'thinking'
+      : btw && !btw.done
+        ? 'thinking'
+        : input.text
+          ? 'listening'
+          : 'idle';
+  const showBuddy = agent.settings.buddy && width >= BUDDY_MIN_WIDTH;
   const maxLiveRows = Math.max(4, rows - 10);
   const liveLines = useMemo(() => {
     if (!liveText.trim()) return [];
@@ -735,8 +767,10 @@ export function App(props: AppProps): React.ReactElement {
         ))}
       </Box>
     ) : null}
-    <Box marginTop={1} flexDirection="column">
+    <Box marginTop={showBuddy ? 0 : 1} flexDirection="column">
       <PromptInput
+        buddy={showBuddy ? { activity, event: buddyEvent, lastActive } : undefined}
+        width={width}
         state={input}
         onChange={setInput}
         onSubmit={(t) => void submit(t)}
