@@ -17,7 +17,7 @@ A terminal coding agent for local models (OpenAI-compatible servers), written in
 - `src/llm/`: streaming client; `parse.ts` splits `<think>`/`<tool_call>` text and repairs JSON
 - `src/tools/`: built-in tools; each is a `Tool` with `kind` (read/edit/exec/network/other/external), `label`, `paths`, `preview`, `run`
 - `src/permissions.ts`: modes and rules; `check()` returns allow/deny/ask/classify
-- `src/ui/App.tsx`: the interactive UI. Finished output goes into Ink's `<Static>` (printed once); only the unfinished tail of the stream is live.
+- `src/ui/App.tsx`: the interactive UI. Two modes: full-screen (default; alternate screen, `src/ui/Transcript.tsx` renders finished items to cached lines and shows a scrollable window of them) and inline (`--inline`; finished output goes into Ink's `<Static>`, printed once). In both, only the unfinished tail of the stream is live.
 
 ## Conventions
 
@@ -26,3 +26,4 @@ A terminal coding agent for local models (OpenAI-compatible servers), written in
 - Any change to permissions or the shell analysis needs tests.
 - Rendered lines must never exceed the terminal width: wrap with `wrapLines` in `src/ui/markdown.ts`.
 - The system prompt must stay stable during a session (servers cache the prompt prefix). Tell the model about changes with `agent.note()` instead.
+- Never call `renderToString` during Ink's render or layout (the layout engine isn't re-entrant and crashes); run it from a `setTimeout`, as `Transcript.tsx` does.

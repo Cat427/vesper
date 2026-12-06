@@ -50,6 +50,7 @@ Options:
       --context-window <tokens>   your server's context size
       --output-format <fmt>       with -p: text | json | stream-json
       --trust                     trust this folder without asking
+      --inline                    draw in the normal terminal instead of full screen
   -v, --version
   -h, --help
 
@@ -86,6 +87,8 @@ async function main(): Promise<void> {
       'context-window': { type: 'string' },
       'output-format': { type: 'string' },
       trust: { type: 'boolean' },
+      inline: { type: 'boolean' },
+      fullscreen: { type: 'boolean' },
       version: { type: 'boolean', short: 'v' },
       help: { type: 'boolean', short: 'h' },
     },
@@ -111,7 +114,9 @@ async function main(): Promise<void> {
   // Start on a blank screen, like a full-screen app, but keep what was there: scroll it up
   // into the scrollback instead of erasing it. (Read from the user file only: project settings
   // aren't trusted yet at this point.)
-  if (!printMode && process.stdout.isTTY && readJson<{ clearOnStart?: boolean }>(userSettingsPath())?.clearOnStart !== false) {
+  const early = readJson<{ clearOnStart?: boolean; fullscreen?: boolean }>(userSettingsPath()) ?? {};
+  const fullscreen = !printMode && !!process.stdout.isTTY && (values.fullscreen || (!values.inline && early.fullscreen !== false));
+  if (!printMode && !fullscreen && process.stdout.isTTY && early.clearOnStart !== false) {
     process.stdout.write('\n'.repeat(process.stdout.rows ?? 24) + '\x1b[H\x1b[2J');
   }
 
@@ -120,7 +125,7 @@ async function main(): Promise<void> {
   let trusted = isTrusted(cwd) || !!values.trust;
   if (values.trust) trustFolder(cwd);
   if (!trusted && !printMode) {
-    const choice = await ask<TrustChoice>((done) => <TrustDialog cwd={cwd} warnings={warnings} onDone={done} />);
+    const choice = await ask<TrustChoice>((done) => <TrustDialog cwd={cwd} warnings={warnings} onDone={done} />, fullscreen);
     if (choice === 'no') process.exit(0);
     if (choice === 'always') trustFolder(cwd);
     trusted = true;
@@ -175,7 +180,7 @@ async function main(): Promise<void> {
     else if (!printMode) {
       const sessions = listSessions(cwd);
       if (sessions.length) {
-        const file = await ask<string | undefined>((done) => <ResumePicker sessions={sessions} onDone={done} />);
+        const file = await ask<string | undefined>((done) => <ResumePicker sessions={sessions} onDone={done} />, fullscreen);
         if (file) resumed = loadSession(file);
       } else console.error('No earlier conversations in this folder; starting a new one.');
     }
@@ -253,12 +258,13 @@ async function main(): Promise<void> {
       initialPrompt={prompt || undefined}
       history={loadHistory(cwd)}
       allowYolo={yolo}
+      fullscreen={fullscreen}
       clearInk={() => instance.clear()}
       onExit={() => {
         exiting = true;
       }}
     />,
-    { exitOnCtrlC: false, kittyKeyboard: { mode: 'auto' } },
+    { exitOnCtrlC: false, kittyKeyboard: { mode: 'auto' }, alternateScreen: fullscreen },
   );
   await instance.waitUntilExit();
   if (exiting && agent.messages.length) {
@@ -268,7 +274,7 @@ async function main(): Promise<void> {
 }
 
 /** Show one Ink component until it calls done, then remove it. */
-async function ask<T>(view: (done: (v: T) => void) => React.ReactElement): Promise<T> {
+async function ask<T>(view: (done: (v: T) => void) => React.ReactElement, fullscreen = false): Promise<T> {
   let result!: T;
   const inst = render(
     view((v) => {
@@ -276,7 +282,7 @@ async function ask<T>(view: (done: (v: T) => void) => React.ReactElement): Promi
       inst.clear();
       inst.unmount();
     }),
-    { exitOnCtrlC: false },
+    { exitOnCtrlC: false, alternateScreen: fullscreen },
   );
   await inst.waitUntilExit();
   return result;

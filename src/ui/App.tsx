@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { Box, Static, Text, useApp, useStdout, useWindowSize } from 'ink';
+import { Box, Static, Text, useApp, useBoxMetrics, useInput, useStdout, useWindowSize } from 'ink';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import wrapAnsi from 'wrap-ansi';
 import type { Agent, PermissionAnswer, PermissionRequest } from '../agent/agent.js';
@@ -31,6 +31,7 @@ import type { Option } from './Select.js';
 import { Select } from './Select.js';
 import { FileIndex, appendHistory, transcriptToItems } from './support.js';
 import { pickTagline } from './taglines.js';
+import { LineCache, Viewport, setMouse, useMouseWheel } from './Transcript.js';
 import { SPINNER_FRAMES, TIPS, VERBS, theme } from './theme.js';
 
 export interface AppProps {
@@ -45,6 +46,8 @@ export interface AppProps {
   initialPrompt?: string;
   history: string[];
   allowYolo: boolean;
+  /** Take over the whole terminal (alternate screen) with its own scrolling. */
+  fullscreen: boolean;
   clearInk(): void;
   onExit(): void;
 }
@@ -95,6 +98,14 @@ export function App(props: AppProps): React.ReactElement {
   const [btw, setBtw] = useState<{ question: string; answer: string; done: boolean; error?: string }>();
   const btwAbort = useRef<AbortController | undefined>(undefined);
   const btwOpen = useRef(false);
+  // Full-screen scrolling: lines scrolled up from the bottom.
+  const [offset, setOffset] = useState(0);
+  const offsetRef = useRef(0);
+  offsetRef.current = offset;
+  const lineCache = useMemo(() => new LineCache(), []);
+  const viewportRef = useRef(null);
+  const viewport = useBoxMetrics(viewportRef);
+  const [suspended, setSuspended] = useState(false);
 
   const pending = useRef('');
   const firstBlock = useRef(true);
@@ -250,6 +261,7 @@ export function App(props: AppProps): React.ReactElement {
   }, []);
 
   const exit = useCallback(() => {
+    setMouse(false);
     agent.interrupt();
     void props.mcp.closeAll();
     app.exit();
@@ -258,6 +270,11 @@ export function App(props: AppProps): React.ReactElement {
 
   const resetScreen = useCallback(
     (newItems: Item[]) => {
+      setOffset(0);
+      if (props.fullscreen) {
+        setItems(newItems);
+        return;
+      }
       props.clearInk();
       stdout.write('\x1b[2J\x1b[3J\x1b[H');
       setItems(newItems);
@@ -344,7 +361,14 @@ export function App(props: AppProps): React.ReactElement {
       },
       reloadMemory: () => agent.refreshSystemPrompt(),
       suspend: async (fn) => {
-        await app.suspendTerminal(fn);
+        // Stop listening for the mouse while another program (the editor) has the terminal.
+        setSuspended(true);
+        await new Promise((r) => setTimeout(r, 20));
+        try {
+          await app.suspendTerminal(fn);
+        } finally {
+          setSuspended(false);
+        }
       },
       btw: askSide,
       exit,
@@ -357,6 +381,7 @@ export function App(props: AppProps): React.ReactElement {
       const text = raw.trimEnd();
       if (!text.trim()) return;
       setInput({ text: '', cursor: 0 });
+      setOffset(0);
       if (history[history.length - 1] !== text) {
         setHistory((h) => [...h, text]);
         appendHistory(cwd, text);
@@ -468,6 +493,10 @@ export function App(props: AppProps): React.ReactElement {
   const lastWidth = useRef(columns);
   useEffect(() => {
     if (columns === lastWidth.current) return;
+    if (props.fullscreen) {
+      lastWidth.current = columns; // the alternate screen is redrawn whole; lines re-render at the new width
+      return;
+    }
     const t = setTimeout(() => {
       lastWidth.current = columns;
       props.clearInk();
@@ -532,6 +561,10 @@ export function App(props: AppProps): React.ReactElement {
           setShowTodos((v) => !v);
           return;
         case 'ctrlL':
+          if (props.fullscreen) {
+            setOffset(0);
+            return;
+          }
           setItems((xs) => {
             props.clearInk();
             stdout.write('\x1b[2J\x1b[3J\x1b[H');
@@ -573,6 +606,32 @@ export function App(props: AppProps): React.ReactElement {
 
   // ------------------------------------------------------------ layout
 
+  // ------------------------------------------------------------ scrolling (full-screen)
+
+  const scrollBy = useCallback((delta: number) => setOffset((o) => Math.max(0, o + delta)), []);
+  useMouseWheel(props.fullscreen && !suspended, (d) => scrollBy(d * 3));
+  useInput(
+    (_input, key) => {
+      const page = Math.max(1, viewport.height - 2);
+      if (key.pageUp) scrollBy(page);
+      else if (key.pageDown) scrollBy(-page);
+    },
+    { isActive: props.fullscreen },
+  );
+  // While scrolled up, new output must not move what you're reading.
+  const seen = useRef(new Set(items.map((i) => i.id)));
+  useEffect(() => {
+    const fresh = items.filter((i) => !seen.current.has(i.id));
+    for (const i of fresh) seen.current.add(i.id);
+    if (!props.fullscreen || offsetRef.current === 0 || !fresh.length) return;
+    // Deferred for the same reason as in Viewport: rendering lines needs a clean stack.
+    const t = setTimeout(() => {
+      const added = fresh.reduce((n, i) => n + lineCache.ensure(i, width).length, 0);
+      setOffset((o) => (o > 0 ? o + added : o));
+    }, 0);
+    return () => clearTimeout(t);
+  }, [items, props.fullscreen, lineCache, width]);
+
   const overlay = !!(permission || plan || picker);
   const maxLiveRows = Math.max(4, rows - 10);
   const liveLines = useMemo(() => {
@@ -587,6 +646,137 @@ export function App(props: AppProps): React.ReactElement {
   const modeColor = { default: theme.dim, acceptEdits: theme.edits, plan: theme.plan, auto: theme.auto, yolo: theme.error }[mode];
   const modeText = mode === 'default' ? '? for shortcuts · shift+tab to change mode' : `${{ acceptEdits: '⏵⏵', plan: '⏸', auto: '◉', yolo: '⚠' }[mode]} ${MODE_LABELS[mode]} on (shift+tab to cycle)`;
 
+  const bottom = (
+  <Box flexDirection="column" width={width}>
+    {liveReasoning && !liveText ? <LiveThinking text={liveReasoning} start={reasoningStart.current} width={width} show={showThinking} /> : null}
+    {liveLines.length ? (
+      <Box flexDirection="row" marginTop={1}>
+        <Text color={theme.accent}>{firstBlock.current ? '● ' : '  '}</Text>
+        <Text>{liveLines.join('\n')}</Text>
+      </Box>
+    ) : null}
+    {tools.map((t) => (
+      <Box key={t.id} flexDirection="column" marginTop={1}>
+        <Box flexDirection="row">
+          <Spinner color={theme.accent} />
+          <Text bold wrap="truncate-end">
+            {' '}
+            {t.label}
+          </Text>
+        </Box>
+        {t.progress.trim() ? (
+          <Box paddingLeft={5}>
+            <Text color={theme.dim} wrap="truncate-end">
+              {t.progress.trimEnd()}
+            </Text>
+          </Box>
+        ) : null}
+      </Box>
+    ))}
+    {permission ? (
+      <PermissionPrompt
+        req={permission.req}
+        width={width}
+        maxRows={maxLiveRows}
+        onAnswer={(a) => {
+          setPermission(undefined);
+          permission.resolve(a);
+        }}
+      />
+    ) : null}
+    {plan ? (
+      <PlanPrompt
+        plan={plan.plan}
+        width={width}
+        maxRows={maxLiveRows}
+        onAnswer={(a) => {
+          setPlan(undefined);
+          if (a !== 'reject') setModeState(a);
+          plan.resolve(a);
+        }}
+      />
+    ) : null}
+    {picker ? (
+      <Box flexDirection="column" borderStyle="round" borderColor={theme.accent} paddingX={1} marginTop={1}>
+        <Text bold>{picker.title}</Text>
+        <Box marginTop={1}>
+          <Select
+            options={picker.options}
+            initial={picker.initial}
+            limit={Math.max(3, Math.min(12, maxLiveRows - 6))}
+            onSelect={(v) => {
+              setPicker(undefined);
+              picker.resolve(v);
+            }}
+            onCancel={() => {
+              setPicker(undefined);
+              picker.resolve(undefined);
+            }}
+          />
+        </Box>
+        <Text color={theme.dim}>↑↓ choose · Enter select · Esc cancel</Text>
+      </Box>
+    ) : null}
+    {busy && !overlay ? (
+      <Working start={turnStart.current} chars={outChars} status={status ?? (preparing ? `Writing ${preparing} call` : undefined)} />
+    ) : null}
+    {showTodos && todos.length && (busy || todos.some((t) => t.status !== 'completed')) ? (
+      <Box marginTop={busy ? 0 : 1} paddingLeft={2} flexDirection="column">
+        <Todos todos={todos} />
+      </Box>
+    ) : null}
+    {btw ? <BtwBox btw={btw} width={width} maxRows={Math.max(4, Math.floor(maxLiveRows / 2))} /> : null}
+    {queue.length ? (
+      <Box flexDirection="column" marginTop={1}>
+        {queue.map((q, i) => (
+          <Text key={i} color={theme.dim} wrap="truncate-end">
+            ⏎ queued: {q}
+          </Text>
+        ))}
+      </Box>
+    ) : null}
+    <Box marginTop={1} flexDirection="column">
+      <PromptInput
+        state={input}
+        onChange={setInput}
+        onSubmit={(t) => void submit(t)}
+        onSpecialKey={onSpecialKey}
+        active={!overlay}
+        history={history}
+        getSuggestions={getSuggestions}
+        placeholder={busy ? 'Type to queue a message…' : columns >= 80 ? 'Ask anything · / commands · @ files · ! shell · # remember' : 'Ask anything · / for commands'}
+        borderColor={mode === 'plan' ? theme.plan : mode === 'yolo' ? theme.error : theme.dim}
+      />
+      <Box flexDirection="row" justifyContent="space-between" paddingX={1}>
+        <Box flexShrink={1}>
+          <Text color={hint ? theme.warning : modeColor} wrap="truncate-end">
+            {hint ?? (input.text === '?' ? 'Type /help for all commands and keys' : modeText)}
+          </Text>
+        </Box>
+        <Box flexShrink={0} marginLeft={2}>
+          <Text color={theme.dim} wrap="truncate-start">
+            {customStatus ?? `${model || 'no model'} · think ${thinking} · `}
+            {customStatus ? null : <Text color={ctxPct > 80 ? theme.error : ctxPct > 60 ? theme.warning : theme.dim}>{ctxPct}% context</Text>}
+          </Text>
+        </Box>
+      </Box>
+    </Box>
+  </Box>
+  );
+
+  if (props.fullscreen) {
+    return (
+      <Box flexDirection="column" height={rows} width={width}>
+        <Box ref={viewportRef} flexGrow={1} flexShrink={1} overflow="hidden" flexDirection="column">
+          <Viewport items={items} cache={lineCache} width={width} height={viewport.height} offset={offset} onClamp={(m) => setOffset(m)} />
+        </Box>
+        <Box flexShrink={0} flexDirection="column">
+          {bottom}
+        </Box>
+      </Box>
+    );
+  }
+
   return (
     <>
       <Static key={staticKey} items={items}>
@@ -596,121 +786,7 @@ export function App(props: AppProps): React.ReactElement {
           </Box>
         )}
       </Static>
-      <Box flexDirection="column" width={width}>
-        {liveReasoning && !liveText ? <LiveThinking text={liveReasoning} start={reasoningStart.current} width={width} show={showThinking} /> : null}
-        {liveLines.length ? (
-          <Box flexDirection="row" marginTop={1}>
-            <Text color={theme.accent}>{firstBlock.current ? '● ' : '  '}</Text>
-            <Text>{liveLines.join('\n')}</Text>
-          </Box>
-        ) : null}
-        {tools.map((t) => (
-          <Box key={t.id} flexDirection="column" marginTop={1}>
-            <Box flexDirection="row">
-              <Spinner color={theme.accent} />
-              <Text bold wrap="truncate-end">
-                {' '}
-                {t.label}
-              </Text>
-            </Box>
-            {t.progress.trim() ? (
-              <Box paddingLeft={5}>
-                <Text color={theme.dim} wrap="truncate-end">
-                  {t.progress.trimEnd()}
-                </Text>
-              </Box>
-            ) : null}
-          </Box>
-        ))}
-        {permission ? (
-          <PermissionPrompt
-            req={permission.req}
-            width={width}
-            maxRows={maxLiveRows}
-            onAnswer={(a) => {
-              setPermission(undefined);
-              permission.resolve(a);
-            }}
-          />
-        ) : null}
-        {plan ? (
-          <PlanPrompt
-            plan={plan.plan}
-            width={width}
-            maxRows={maxLiveRows}
-            onAnswer={(a) => {
-              setPlan(undefined);
-              if (a !== 'reject') setModeState(a);
-              plan.resolve(a);
-            }}
-          />
-        ) : null}
-        {picker ? (
-          <Box flexDirection="column" borderStyle="round" borderColor={theme.accent} paddingX={1} marginTop={1}>
-            <Text bold>{picker.title}</Text>
-            <Box marginTop={1}>
-              <Select
-                options={picker.options}
-                initial={picker.initial}
-                limit={Math.max(3, Math.min(12, maxLiveRows - 6))}
-                onSelect={(v) => {
-                  setPicker(undefined);
-                  picker.resolve(v);
-                }}
-                onCancel={() => {
-                  setPicker(undefined);
-                  picker.resolve(undefined);
-                }}
-              />
-            </Box>
-            <Text color={theme.dim}>↑↓ choose · Enter select · Esc cancel</Text>
-          </Box>
-        ) : null}
-        {busy && !overlay ? (
-          <Working start={turnStart.current} chars={outChars} status={status ?? (preparing ? `Writing ${preparing} call` : undefined)} />
-        ) : null}
-        {showTodos && todos.length && (busy || todos.some((t) => t.status !== 'completed')) ? (
-          <Box marginTop={busy ? 0 : 1} paddingLeft={2} flexDirection="column">
-            <Todos todos={todos} />
-          </Box>
-        ) : null}
-        {btw ? <BtwBox btw={btw} width={width} maxRows={Math.max(4, Math.floor(maxLiveRows / 2))} /> : null}
-        {queue.length ? (
-          <Box flexDirection="column" marginTop={1}>
-            {queue.map((q, i) => (
-              <Text key={i} color={theme.dim} wrap="truncate-end">
-                ⏎ queued: {q}
-              </Text>
-            ))}
-          </Box>
-        ) : null}
-        <Box marginTop={1} flexDirection="column">
-          <PromptInput
-            state={input}
-            onChange={setInput}
-            onSubmit={(t) => void submit(t)}
-            onSpecialKey={onSpecialKey}
-            active={!overlay}
-            history={history}
-            getSuggestions={getSuggestions}
-            placeholder={busy ? 'Type to queue a message…' : columns >= 80 ? 'Ask anything · / commands · @ files · ! shell · # remember' : 'Ask anything · / for commands'}
-            borderColor={mode === 'plan' ? theme.plan : mode === 'yolo' ? theme.error : theme.dim}
-          />
-          <Box flexDirection="row" justifyContent="space-between" paddingX={1}>
-            <Box flexShrink={1}>
-              <Text color={hint ? theme.warning : modeColor} wrap="truncate-end">
-                {hint ?? (input.text === '?' ? 'Type /help for all commands and keys' : modeText)}
-              </Text>
-            </Box>
-            <Box flexShrink={0} marginLeft={2}>
-              <Text color={theme.dim} wrap="truncate-start">
-                {customStatus ?? `${model || 'no model'} · think ${thinking} · `}
-                {customStatus ? null : <Text color={ctxPct > 80 ? theme.error : ctxPct > 60 ? theme.warning : theme.dim}>{ctxPct}% context</Text>}
-              </Text>
-            </Box>
-          </Box>
-        </Box>
-      </Box>
+      {bottom}
     </>
   );
 }

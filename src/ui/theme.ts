@@ -85,4 +85,7 @@ export const TIPS = [
   'vesper -p "question" answers once and exits, handy for scripts.',
   'Plugins can add commands, skills, hooks and tools: /plugin.',
   '/model switches between the models your server has.',
+  'Hold Shift while dragging to select text (Vesper uses the mouse wheel for scrolling).',
+  'Scroll with the mouse wheel or PgUp/PgDn; new output won\'t move you while you read.',
+  'vesper --inline draws in your normal terminal instead of full screen.',
 ];

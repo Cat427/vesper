@@ -23,6 +23,7 @@ Vesper reads your code, edits files, runs commands and checks its own work, usin
 
 ## Features
 
+- **Full-screen app.** Vesper takes over the terminal while it runs and gives it back as it was when you quit. The conversation scrolls inside (mouse wheel, PgUp/PgDn) while the input bar stays put. Prefer your normal terminal? `vesper --inline`.
 - **A terminal UI that doesn't fall apart.** Markdown, syntax-highlighted code, tables and colored diffs. Long answers stream without flicker and stay within the window. Resizing redraws cleanly.
 - **Permission modes** (Shift+Tab to switch):
   - *default*: asks before every change
@@ -102,6 +103,8 @@ Agents need a model that is good at **tool calling**. Recent coding-tuned models
 | Ctrl+O | show or hide the model's thinking |
 | Ctrl+T | show or hide the todo list |
 | ↑ / ↓ | previous messages |
+| mouse wheel, PgUp / PgDn | scroll the conversation |
+| Shift + drag | select text to copy |
 | Ctrl+C twice | quit |
 
 Type `/help` for every command.
