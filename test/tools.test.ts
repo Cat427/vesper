@@ -22,7 +22,7 @@ function ctx(): ToolContext {
 }
 
 beforeAll(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hearth-test-'));
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vesper-test-'));
   fs.mkdirSync(path.join(dir, 'src'));
   fs.writeFileSync(path.join(dir, 'src/app.ts'), 'function main() {\n    console.log("hi");\n    return 1;\n}\n');
   fs.writeFileSync(path.join(dir, 'README.md'), '# Demo\nhello world\n');

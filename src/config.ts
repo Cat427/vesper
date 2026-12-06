@@ -1,9 +1,9 @@
 // Settings, folders and trust.
 //
 // Settings are merged in this order (later wins):
-//   ~/.hearth/settings.json          user-wide
-//   <project>/.hearth/settings.json        shared with the team (only if the folder is trusted)
-//   <project>/.hearth/settings.local.json  personal, git-ignored (only if trusted)
+//   ~/.vesper/settings.json          user-wide
+//   <project>/.vesper/settings.json        shared with the team (only if the folder is trusted)
+//   <project>/.vesper/settings.local.json  personal, git-ignored (only if trusted)
 //   command-line flags
 import fs from 'node:fs';
 import os from 'node:os';
@@ -104,16 +104,16 @@ export const DEFAULT_SETTINGS: Settings = {
   env: {},
 };
 
-export function hearthHome(): string {
-  return process.env.HEARTH_HOME || path.join(os.homedir(), '.hearth');
+export function vesperHome(): string {
+  return process.env.VESPER_HOME || path.join(os.homedir(), '.vesper');
 }
 
 export function userSettingsPath(): string {
-  return path.join(hearthHome(), 'settings.json');
+  return path.join(vesperHome(), 'settings.json');
 }
 
 export function projectDir(cwd: string): string {
-  return path.join(cwd, '.hearth');
+  return path.join(cwd, '.vesper');
 }
 
 export function readJson<T>(file: string): T | undefined {
@@ -172,9 +172,9 @@ export function loadSettings(cwd: string, trusted: boolean, overrides: Partial<S
       errors.push((err as Error).message);
     }
   }
-  if (process.env.HEARTH_BASE_URL) settings.baseUrl = process.env.HEARTH_BASE_URL;
-  if (process.env.HEARTH_MODEL) settings.model = process.env.HEARTH_MODEL;
-  if (process.env.HEARTH_API_KEY) settings.apiKey = process.env.HEARTH_API_KEY;
+  if (process.env.VESPER_BASE_URL) settings.baseUrl = process.env.VESPER_BASE_URL;
+  if (process.env.VESPER_MODEL) settings.model = process.env.VESPER_MODEL;
+  if (process.env.VESPER_API_KEY) settings.apiKey = process.env.VESPER_API_KEY;
   settings = mergeSettings(settings, overrides);
   return { settings, sources, errors };
 }
@@ -194,7 +194,7 @@ interface TrustFile {
 }
 
 function trustPath(): string {
-  return path.join(hearthHome(), 'trusted-folders.json');
+  return path.join(vesperHome(), 'trusted-folders.json');
 }
 
 /** A folder is trusted if it or one of its parents was trusted. */
@@ -227,17 +227,17 @@ export interface DirectoryWarning {
   text: string;
 }
 
-/** Warnings about the folder Hearth was started in. */
+/** Warnings about the folder Vesper was started in. */
 export function directoryWarnings(cwd: string): DirectoryWarning[] {
   const out: DirectoryWarning[] = [];
   const dir = path.resolve(cwd);
   const home = os.homedir();
   if (dir === path.parse(dir).root) {
-    out.push({ level: 'warn', text: 'You started Hearth in the root of the filesystem. It can see your whole system from here. Start it inside a project folder instead.' });
+    out.push({ level: 'warn', text: 'You started Vesper in the root of the filesystem. It can see your whole system from here. Start it inside a project folder instead.' });
   } else if (dir === home) {
-    out.push({ level: 'warn', text: 'You started Hearth in your home folder. It can read and change everything in it. Start it inside a project folder instead (cd my-project && hearth).' });
+    out.push({ level: 'warn', text: 'You started Vesper in your home folder. It can read and change everything in it. Start it inside a project folder instead (cd my-project && vesper).' });
   } else if (['/etc', '/usr', '/bin', '/boot', '/var', '/sys', '/proc'].some((p) => dir === p || dir.startsWith(p + '/'))) {
-    out.push({ level: 'warn', text: `You started Hearth in a system folder (${dir}). Changes here can break your system.` });
+    out.push({ level: 'warn', text: `You started Vesper in a system folder (${dir}). Changes here can break your system.` });
   }
   if (!findUp(dir, '.git')) {
     out.push({ level: 'info', text: 'This folder is not a git repository, so there is no easy undo for file changes. Run `git init` first if you want one.' });

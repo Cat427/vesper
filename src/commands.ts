@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { Agent } from './agent/agent.js';
 import type { MemoryFile } from './agent/prompt.js';
 import type { PermissionMode, ThinkingLevel } from './config.js';
-import { PERMISSION_MODES, THINKING_LEVELS, hearthHome, saveSetting } from './config.js';
+import { PERMISSION_MODES, THINKING_LEVELS, vesperHome, saveSetting } from './config.js';
 import type { CustomCommand } from './custom-commands.js';
 import type { Hooks } from './hooks.js';
 import { estimateTokens } from './llm/client.js';
@@ -139,7 +139,7 @@ export const BUILTIN_COMMANDS: SlashCommand[] = [
       }
       ctx.setModel(name);
       saveSetting('user', ctx.cwd, { model: name });
-      ctx.notice('info', `Model set to ${name} (saved in ~/.hearth/settings.json).`);
+      ctx.notice('info', `Model set to ${name} (saved in ~/.vesper/settings.json).`);
     },
   },
   {
@@ -171,7 +171,7 @@ export const BUILTIN_COMMANDS: SlashCommand[] = [
   {
     name: 'mode',
     argHint: '[default|acceptEdits|plan|auto]',
-    description: 'Choose how much Hearth may do without asking',
+    description: 'Choose how much Vesper may do without asking',
     async run(ctx) {
       let mode = ctx.args.trim() as PermissionMode;
       if (!mode) {
@@ -205,7 +205,7 @@ export const BUILTIN_COMMANDS: SlashCommand[] = [
       const s = ctx.agent.settings.permissions;
       const list = (xs: string[]) => (xs.length ? xs.map((x) => `- \`${x}\``).join('\n') : '- (none)');
       ctx.print(
-        `**Mode:** ${p.mode} (${MODE_LABELS[p.mode]})\n\n**Allow**\n${list(s.allow)}\n\n**Ask**\n${list(s.ask)}\n\n**Deny**\n${list(s.deny)}\n\n**Allowed this session**\n${list(p.sessionAllow)}\n\n**Folders Hearth may work in**\n${list(p.workspaceDirs())}\n\nEdit rules in \`~/.hearth/settings.json\` or \`.hearth/settings.json\` under \`permissions\`.`,
+        `**Mode:** ${p.mode} (${MODE_LABELS[p.mode]})\n\n**Allow**\n${list(s.allow)}\n\n**Ask**\n${list(s.ask)}\n\n**Deny**\n${list(s.deny)}\n\n**Allowed this session**\n${list(p.sessionAllow)}\n\n**Folders Vesper may work in**\n${list(p.workspaceDirs())}\n\nEdit rules in \`~/.vesper/settings.json\` or \`.vesper/settings.json\` under \`permissions\`.`,
         true,
       );
     },
@@ -213,7 +213,7 @@ export const BUILTIN_COMMANDS: SlashCommand[] = [
   {
     name: 'add-dir',
     argHint: '<path>',
-    description: 'Let Hearth work in another folder too',
+    description: 'Let Vesper work in another folder too',
     run(ctx) {
       const dir = resolvePath(ctx.args.trim(), ctx.cwd);
       if (!ctx.args.trim() || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return ctx.notice('error', 'Give a folder that exists: /add-dir ../other-project');
@@ -258,11 +258,11 @@ Don't list every file or repeat generic advice. Look at README, package/build fi
     description: 'Show or edit the instruction files (AGENTS.md)',
     async run(ctx) {
       const projectFile = path.join(ctx.cwd, 'AGENTS.md');
-      const userFile = path.join(hearthHome(), 'AGENTS.md');
+      const userFile = path.join(vesperHome(), 'AGENTS.md');
       const loaded = ctx.memory.map((m) => `- ${m.path} (${m.scope}, ${m.content.length} chars)`).join('\n') || '- (none yet)';
       const choice = await ctx.pick(`Loaded instruction files:\n${loaded}\n\nOpen one in your editor:`, [
         { label: 'Project: AGENTS.md', value: projectFile, hint: 'shared with everyone working on this project' },
-        { label: 'User: ~/.hearth/AGENTS.md', value: userFile, hint: 'your preferences, for every project' },
+        { label: 'User: ~/.vesper/AGENTS.md', value: userFile, hint: 'your preferences, for every project' },
       ]);
       if (!choice) return;
       await ctx.suspend(() => openInEditor(choice));
@@ -312,7 +312,7 @@ Don't list every file or repeat generic advice. Look at README, package/build fi
       const mcp = ctx.mcp.servers.map((s) => `${s.name} (${s.status})`).join(', ') || 'none';
       ctx.print(
         [
-          `- Hearth ${VERSION}`,
+          `- Vesper ${VERSION}`,
           `- Folder: ${ctx.cwd}${ctx.trusted ? '' : ' (not trusted: project settings are ignored)'}`,
           `- Server: ${a.settings.baseUrl}, ${server}`,
           `- Model: ${a.settings.model ?? '(server default)'} · thinking ${a.thinking} · tools ${a.textTools ? 'as text' : 'native'}`,
@@ -341,7 +341,7 @@ Don't list every file or repeat generic advice. Look at README, package/build fi
         models = await a.client.listModels();
         lines.push(`${ok(true)} Server at ${a.settings.baseUrl} answers (${models.length} models)`);
       } catch (e) {
-        lines.push(`${ok(false)} Server: ${(e as Error).message}${a.settings.serverCommand ? '' : '\n   Tip: set "serverCommand" in ~/.hearth/settings.json so Hearth can start it for you.'}`);
+        lines.push(`${ok(false)} Server: ${(e as Error).message}${a.settings.serverCommand ? '' : '\n   Tip: set "serverCommand" in ~/.vesper/settings.json so Vesper can start it for you.'}`);
       }
       if (models.length && a.settings.model && !models.includes(a.settings.model)) {
         lines.push(`${ok(false)} The model "${a.settings.model}" is not in the server's list: ${models.slice(0, 5).join(', ')}`);
@@ -396,7 +396,7 @@ Don't list every file or repeat generic advice. Look at README, package/build fi
       const arg = rest.join(' ');
       if (sub === 'install' && arg) {
         const r = installPlugin(arg);
-        return ctx.notice(r.ok ? 'info' : 'error', r.message + (r.ok ? ' Restart Hearth to load it.' : ''));
+        return ctx.notice(r.ok ? 'info' : 'error', r.message + (r.ok ? ' Restart Vesper to load it.' : ''));
       }
       if ((sub === 'remove' || sub === 'uninstall') && arg) {
         const r = removePlugin(arg);
@@ -404,7 +404,7 @@ Don't list every file or repeat generic advice. Look at README, package/build fi
       }
       if ((sub === 'enable' || sub === 'disable') && arg) {
         saveSetting('user', ctx.cwd, { enabledPlugins: { [arg]: sub === 'enable' } });
-        return ctx.notice('info', `${arg} ${sub}d. Restart Hearth to apply.`);
+        return ctx.notice('info', `${arg} ${sub}d. Restart Vesper to apply.`);
       }
       const plugins = listPlugins(ctx.cwd, ctx.trusted, ctx.agent.settings);
       if (!plugins.length) return ctx.print('No plugins installed. Install one with `/plugin install owner/repo`, or see docs/plugins.md to write your own.', true);
@@ -421,7 +421,7 @@ Don't list every file or repeat generic advice. Look at README, package/build fi
     description: 'List available skills',
     run(ctx) {
       const s = ctx.extensions.skills;
-      ctx.print(s.length ? s.map((x) => `- **${x.name}** (${x.source}): ${x.description}`).join('\n') : 'No skills. Put a folder with a SKILL.md in ~/.hearth/skills/ or .hearth/skills/.', true);
+      ctx.print(s.length ? s.map((x) => `- **${x.name}** (${x.source}): ${x.description}`).join('\n') : 'No skills. Put a folder with a SKILL.md in ~/.vesper/skills/ or .vesper/skills/.', true);
     },
   },
   {
@@ -445,20 +445,20 @@ Don't list every file or repeat generic advice. Look at README, package/build fi
     argHint: '[file]',
     description: 'Save the conversation as a markdown file',
     run(ctx) {
-      const file = resolvePath(ctx.args.trim() || `hearth-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.md`, ctx.cwd);
+      const file = resolvePath(ctx.args.trim() || `vesper-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.md`, ctx.cwd);
       const md = ctx.agent.messages
         .map((m) => {
           if (m.role === 'user') return `## You\n\n${m.content}`;
           if (m.role === 'assistant') {
             const calls = (m.tool_calls ?? []).map((c) => `> tool: ${c.function.name} ${c.function.arguments}`).join('\n');
-            return `## Hearth\n\n${m.content ?? ''}${calls ? '\n\n' + calls : ''}`;
+            return `## Vesper\n\n${m.content ?? ''}${calls ? '\n\n' + calls : ''}`;
           }
           if (m.role === 'tool') return `<details><summary>tool result</summary>\n\n\`\`\`\n${m.content.slice(0, 5000)}\n\`\`\`\n</details>`;
           return '';
         })
         .filter(Boolean)
         .join('\n\n');
-      fs.writeFileSync(file, `# Hearth conversation\n\n${md}\n`);
+      fs.writeFileSync(file, `# Vesper conversation\n\n${md}\n`);
       ctx.notice('info', `Saved to ${file}`);
     },
   },
@@ -474,7 +474,7 @@ Don't list every file or repeat generic advice. Look at README, package/build fi
   {
     name: 'exit',
     aliases: ['quit', 'q'],
-    description: 'Quit Hearth',
+    description: 'Quit Vesper',
     run(ctx) {
       ctx.exit();
     },

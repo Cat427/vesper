@@ -15,7 +15,7 @@ export function TrustDialog({ cwd, warnings, onDone }: { cwd: string; warnings: 
       <Text bold>Do you trust the files in this folder?</Text>
       <Text color={theme.dim}>{cwd}</Text>
       <Box marginY={1} flexDirection="column">
-        <Text>Hearth will be able to read, change and run files here.</Text>
+        <Text>Vesper will be able to read, change and run files here.</Text>
         <Text>Settings, hooks, plugins, commands and MCP servers stored in this folder can run code, so they only load if you trust it.</Text>
       </Box>
       {warnings

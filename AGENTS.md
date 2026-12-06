@@ -1,4 +1,4 @@
-# Hearth
+# Vesper
 
 A terminal coding agent for local models (OpenAI-compatible servers), written in TypeScript with Ink (React for terminals).
 

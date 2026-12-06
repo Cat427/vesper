@@ -409,7 +409,7 @@ export function isSensitive(p: string): boolean {
   const parts = p.split(path.sep);
   const base = path.basename(p);
   if (parts.includes('.git')) return true;
-  if (parts.includes('.hearth') && /^settings(\.local)?\.json$/.test(base)) return true;
+  if (parts.includes('.vesper') && /^settings(\.local)?\.json$/.test(base)) return true;
   if (/^\.env(\..*)?$/.test(base) && base !== '.env.example') return true;
   if (/^(id_rsa|id_ed25519|id_ecdsa)(\.pub)?$/.test(base)) return true;
   const home = os.homedir();

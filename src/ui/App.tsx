@@ -217,9 +217,9 @@ export function App(props: AppProps): React.ReactElement {
         const err = e as Error;
         finishThinking();
         flushText();
-        if (err.name === 'AbortError') notice('warn', 'Interrupted. Tell Hearth what to do instead.');
+        if (err.name === 'AbortError') notice('warn', 'Interrupted. Tell Vesper what to do instead.');
         else if (e instanceof ServerUnreachableError)
-          notice('error', `${err.message}\nStart your model server (for example \`ollama serve\` or \`llama-server -m model.gguf\`), or set "serverCommand" in ~/.hearth/settings.json so Hearth starts it for you. /doctor checks the setup.`);
+          notice('error', `${err.message}\nStart your model server (for example \`ollama serve\` or \`llama-server -m model.gguf\`), or set "serverCommand" in ~/.vesper/settings.json so Vesper starts it for you. /doctor checks the setup.`);
         else notice('error', err.message);
       } finally {
         finishThinking();

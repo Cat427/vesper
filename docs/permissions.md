@@ -1,6 +1,6 @@
 # Permissions and safety
 
-An agent that can run commands can also break things. Hearth checks every tool call before it runs.
+An agent that can run commands can also break things. Vesper checks every tool call before it runs.
 
 ## Modes
 
@@ -14,9 +14,9 @@ Press **Shift+Tab** to cycle, or use `/mode`, `--mode`, `--plan`, `--auto`, `--a
 | `auto` | run | run | safe ones run, risky ones ask, unclear ones go to the safety judge | run |
 | `yolo` (`--yolo` only) | run | run | run | run |
 
-Whatever the mode (except yolo), Hearth **always asks** before:
+Whatever the mode (except yolo), Vesper **always asks** before:
 - touching files outside the project folder (and folders added with `/add-dir` or `--add-dir`)
-- editing sensitive files: `.git/`, `.env`, `.hearth/settings*.json`, SSH keys, shell startup files
+- editing sensitive files: `.git/`, `.env`, `.vesper/settings*.json`, SSH keys, shell startup files
 
 **Read-only commands** (`ls`, `cat`, `grep`, `git status`, `git diff`, `git log` …) run in every mode. A command only counts as read-only if *every* part of it is (`ls && rm x` is not) and it has no output redirect or `$(…)`.
 
@@ -60,13 +60,13 @@ Rules in `permissions.allow`, `permissions.ask` and `permissions.deny` take prec
 
 For commands joined with `&&`, `;` or `|`, an allow rule must cover **every** part: `Bash(npm test:*)` allows `npm test -- -x` but not `npm test && rm -rf /`.
 
-When Hearth asks, you can answer *Yes*, *Yes, and don't ask again this session*, *Yes, and always allow in this project* (saved to `.hearth/settings.local.json`), *No*, or *No, and tell it what to do instead*.
+When Vesper asks, you can answer *Yes*, *Yes, and don't ask again this session*, *Yes, and always allow in this project* (saved to `.vesper/settings.local.json`), *No*, or *No, and tell it what to do instead*.
 
 In print mode (`-p`) nobody can answer, so anything that would ask is refused. Allow what the job needs with `--allow` or a mode.
 
 ## Trust
 
-The first time you start Hearth in a folder it asks whether you trust it. Project settings, hooks, plugins, commands and MCP servers can run code, so they only load from trusted folders. Hearth also warns you when you start it in your home folder, the filesystem root or a system folder, and when the folder isn't a git repository (no easy undo).
+The first time you start Vesper in a folder it asks whether you trust it. Project settings, hooks, plugins, commands and MCP servers can run code, so they only load from trusted folders. Vesper also warns you when you start it in your home folder, the filesystem root or a system folder, and when the folder isn't a git repository (no easy undo).
 
 ## Hooks as guards
 

@@ -30,7 +30,7 @@ describe('directory warnings', () => {
     expect(directoryWarnings('/').some((w) => w.level === 'warn')).toBe(true);
   });
   it('notes a folder without git', () => {
-    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'hearth-nogit-'));
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'vesper-nogit-'));
     expect(directoryWarnings(d).some((w) => /not a git repository/.test(w.text))).toBe(true);
     fs.rmSync(d, { recursive: true });
   });
@@ -46,7 +46,7 @@ describe('frontmatter and custom commands', () => {
     expect(splitArgs('a "b c" \'d\'')).toEqual(['a', 'b c', 'd']);
   });
   it('expands $ARGUMENTS, $1 and !`cmd`', async () => {
-    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'hearth-cmd-'));
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'vesper-cmd-'));
     const f = path.join(d, 'x.md');
     fs.writeFileSync(f, '---\ndescription: t\n---\nFix $1 in "$ARGUMENTS". Now: !`echo 42`');
     const out = await expandCommand({ name: 'x', description: 't', file: f, source: 'user' }, 'bug1 fast', d, true);
@@ -155,7 +155,7 @@ describe('markdown', () => {
     const plain = out.replace(/\x1b\[[0-9;]*m/g, '');
     for (const line of plain.split('\n')) expect([...line].length).toBeLessThanOrEqual(30);
   });
-  it('strips Hearth additions from user text on resume', () => {
+  it('strips Vesper additions from user text on resume', () => {
     expect(userDisplayText('fix it\n\n<file path="a">\n1\tx\n</file>')).toBe('fix it');
     expect(userDisplayText('<tool_response name="x">')).toBeUndefined();
   });

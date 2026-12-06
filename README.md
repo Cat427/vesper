@@ -1,8 +1,8 @@
-# 🔥 Hearth
+# ✦ Vesper
 
 **A coding agent for your terminal that runs on local AI models.**
 
-Hearth reads your code, edits files, runs commands and checks its own work, using a model on your own computer: Ollama, llama.cpp, LM Studio, vLLM, colibri, or anything else that speaks the OpenAI chat API. Nothing leaves your machine unless you point it at a remote server.
+Vesper reads your code, edits files, runs commands and checks its own work, using a model on your own computer: Ollama, llama.cpp, LM Studio, vLLM, colibri, or anything else that speaks the OpenAI chat API. Nothing leaves your machine unless you point it at a remote server.
 
 ```
 › add a --verbose flag to the CLI and a test for it
@@ -31,31 +31,31 @@ Hearth reads your code, edits files, runs commands and checks its own work, usin
   - *auto*: safe steps inside the project run on their own. Deleting files, touching anything outside the project, or other risky commands always ask you; the model only judges ordinary commands
   - *yolo* (`--yolo`): no checks
 - **Rules** like `Bash(npm test:*)` or `Edit(src/**)` to always allow or always block things.
-- **Folder safety.** Hearth asks before trusting a new folder, warns if you start it in your home folder or a system folder, and asks before touching files outside the project.
+- **Folder safety.** Vesper asks before trusting a new folder, warns if you start it in your home folder or a system folder, and asks before touching files outside the project.
 - **Thinking levels**: `off`, `low`, `medium`, `high`, `max`. Write "think hard" or "ultrathink" in a message to raise it for that one message.
-- **Resume conversations** with `hearth --continue` / `hearth --resume`.
+- **Resume conversations** with `vesper --continue` / `vesper --resume`.
 - **Slash commands**: `/model`, `/think`, `/compact`, `/context`, `/resume`, `/init`, `/doctor` and more. You can add your own as markdown files.
 - **Plugins** bundle commands, skills, hooks, MCP servers and JavaScript tools. Plugins in Claude Code's format also load.
 - **Hooks** run your own scripts before or after tool calls, e.g. format on save or block a command.
 - **MCP servers** give the model extra tools.
 - **Made for small context windows.** Old tool output is trimmed and the conversation is summarized automatically before it overflows.
 - **Works with any model.** It uses native tool calling when the server supports it, and falls back to text tool calls (`<tool_call>` tags) when it doesn't. Inline `<think>` blocks are shown as thinking.
-- **Scripting:** `hearth -p "question"` answers once, with text, JSON or streaming JSON output.
+- **Scripting:** `vesper -p "question"` answers once, with text, JSON or streaming JSON output.
 
 ## Install
 
 You need [Node.js](https://nodejs.org) 22 or newer.
 
 ```sh
-git clone https://github.com/YOUR-NAME/hearth.git
-cd hearth
+git clone https://github.com/YOUR-NAME/vesper.git
+cd vesper
 npm install        # also builds dist/cli.js
-npm link           # puts `hearth` on your PATH (or: ln -s "$PWD/dist/cli.js" ~/.local/bin/hearth)
+npm link           # puts `vesper` on your PATH (or: ln -s "$PWD/dist/cli.js" ~/.local/bin/vesper)
 ```
 
 ## Point it at your model
 
-Start your model server, then tell Hearth where it is (once):
+Start your model server, then tell Vesper where it is (once):
 
 | Server | Command to start it | `baseUrl` |
 |---|---|---|
@@ -66,21 +66,21 @@ Start your model server, then tell Hearth where it is (once):
 | colibri | `coli serve --model <dir>` | `http://127.0.0.1:8000/v1` |
 
 ```sh
-hearth config set baseUrl http://127.0.0.1:11434/v1
-hearth config set model qwen3-coder:30b        # optional: defaults to the server's first model
-hearth config set contextWindow 32768          # match your server's context size
+vesper config set baseUrl http://127.0.0.1:11434/v1
+vesper config set model qwen3-coder:30b        # optional: defaults to the server's first model
+vesper config set contextWindow 32768          # match your server's context size
 ```
 
 Then, in a project folder:
 
 ```sh
 cd my-project
-hearth
+vesper
 ```
 
-Run `/doctor` inside Hearth to check that the server answers and that tool calling works.
+Run `/doctor` inside Vesper to check that the server answers and that tool calling works.
 
-> **Tip:** Set `serverCommand` (for example `hearth config set serverCommand "ollama serve"`) and Hearth will start the server for you when it isn't running.
+> **Tip:** Set `serverCommand` (for example `vesper config set serverCommand "ollama serve"`) and Vesper will start the server for you when it isn't running.
 
 ### Which models work well?
 
@@ -106,28 +106,28 @@ Type `/help` for every command.
 
 ### Project instructions
 
-Hearth reads `AGENTS.md` (the shared standard used by many coding tools; `HEARTH.md` and `CLAUDE.md` also work) from your project, and `~/.hearth/AGENTS.md` for your personal preferences. Run `/init` and the model will write one for your project.
+Vesper reads `AGENTS.md` (the shared standard used by many coding tools; `VESPER.md` and `CLAUDE.md` also work) from your project, and `~/.vesper/AGENTS.md` for your personal preferences. Run `/init` and the model will write one for your project.
 
 ### Command line
 
 ```sh
-hearth "explain this repo"              # start with a first message
-hearth -c                               # continue the last conversation here
-hearth -r                               # pick an earlier conversation
-hearth --plan "migrate to TypeScript"   # plan first, change later
-hearth --auto                           # auto mode
-hearth -p "summarize README.md"         # answer once, print, exit
-git diff | hearth -p "review this"      # pipe input in
-hearth -p "fix the lint errors" --allow "Bash(npm run lint:*)" --accept-edits
+vesper "explain this repo"              # start with a first message
+vesper -c                               # continue the last conversation here
+vesper -r                               # pick an earlier conversation
+vesper --plan "migrate to TypeScript"   # plan first, change later
+vesper --auto                           # auto mode
+vesper -p "summarize README.md"         # answer once, print, exit
+git diff | vesper -p "review this"      # pipe input in
+vesper -p "fix the lint errors" --allow "Bash(npm run lint:*)" --accept-edits
 ```
 
-`hearth --help` lists every option.
+`vesper --help` lists every option.
 
 ## Documentation
 
 - [Configuration](docs/configuration.md): every setting
 - [Permissions and safety](docs/permissions.md): modes, rules, auto mode
-- [Commands, skills, hooks and plugins](docs/plugins.md): extending Hearth
+- [Commands, skills, hooks and plugins](docs/plugins.md): extending Vesper
 - [MCP servers](docs/mcp.md)
 - [Contributing](CONTRIBUTING.md)
 
@@ -144,11 +144,11 @@ src/
   tools/             Read, Edit, Write, Bash, Glob, Grep, LS, TodoWrite, WebFetch, ExitPlanMode
   permissions.ts     modes and rules
   hooks.ts, plugins.ts, mcp.ts, skills.ts, custom-commands.ts
-  session.ts         saving and resuming conversations (~/.hearth/projects/)
+  session.ts         saving and resuming conversations (~/.vesper/projects/)
   ui/                the Ink (React for terminals) interface
 ```
 
-Hearth is an independent open-source project. Its feature set is inspired by agentic coding CLIs such as Claude Code, but it shares no code with them.
+Vesper is an independent open-source project. Its feature set is inspired by agentic coding CLIs such as Claude Code, but it shares no code with them.
 
 ## License
 

@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { hearthHome } from '../config.js';
+import { vesperHome } from '../config.js';
 import { parseToolArguments } from '../llm/parse.js';
 import type { Message } from '../llm/types.js';
 import type { AnyTool } from '../tools/types.js';
@@ -11,7 +11,7 @@ import { itemId } from './items.js';
 // ---------------------------------------------------------------- prompt history
 
 function historyFile(): string {
-  return path.join(hearthHome(), 'history.jsonl');
+  return path.join(vesperHome(), 'history.jsonl');
 }
 
 export function loadHistory(cwd: string, max = 500): string[] {
@@ -34,7 +34,7 @@ export function loadHistory(cwd: string, max = 500): string[] {
 
 export function appendHistory(cwd: string, text: string): void {
   try {
-    fs.mkdirSync(hearthHome(), { recursive: true });
+    fs.mkdirSync(vesperHome(), { recursive: true });
     fs.appendFileSync(historyFile(), JSON.stringify({ cwd, text, ts: Date.now() }) + '\n');
   } catch {
     /* history is best effort */
@@ -114,7 +114,7 @@ export class FileIndex {
 
 // ---------------------------------------------------------------- transcript for --resume
 
-/** Strip what Hearth added to a user message (attachments, notes) for display. */
+/** Strip what Vesper added to a user message (attachments, notes) for display. */
 export function userDisplayText(content: string): string | undefined {
   if (content.startsWith('<tool_response')) return undefined;
   if (content.startsWith('This conversation was compacted')) return undefined;

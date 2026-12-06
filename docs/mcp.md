@@ -1,10 +1,10 @@
 # MCP servers
 
-[MCP](https://modelcontextprotocol.io) servers give the model extra tools: GitHub, databases, browsers, documentation search and more. Hearth connects to them at startup and offers their tools to the model as `mcp__<server>__<tool>`.
+[MCP](https://modelcontextprotocol.io) servers give the model extra tools: GitHub, databases, browsers, documentation search and more. Vesper connects to them at startup and offers their tools to the model as `mcp__<server>__<tool>`.
 
 ## Configure
 
-In `~/.hearth/settings.json` (for you) or `.mcp.json` in a trusted project (shared):
+In `~/.vesper/settings.json` (for you) or `.mcp.json` in a trusted project (shared):
 
 ```json
 {

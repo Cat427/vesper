@@ -1,6 +1,6 @@
 // Plugins and other extensions.
 //
-// A plugin is a folder in ~/.hearth/plugins/<name> (or .hearth/plugins/<name> in a trusted
+// A plugin is a folder in ~/.vesper/plugins/<name> (or .vesper/plugins/<name> in a trusted
 // project) containing any of:
 //   plugin.json            {"name", "version", "description"}   (.claude-plugin/plugin.json also works)
 //   commands/*.md          slash commands
@@ -8,13 +8,13 @@
 //   hooks/hooks.json       {"hooks": {"PostToolUse": [...]}}
 //   .mcp.json              {"mcpServers": {...}}
 //   tools/*.js | *.mjs     JavaScript tools (see docs/plugins.md)
-// ${HEARTH_PLUGIN_ROOT} (or ${CLAUDE_PLUGIN_ROOT}) in hook and MCP commands is the plugin folder.
+// ${VESPER_PLUGIN_ROOT} (or ${CLAUDE_PLUGIN_ROOT}) in hook and MCP commands is the plugin folder.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { HooksConfig, McpServerConfig, Settings } from './config.js';
-import { hearthHome, mergeSettings, projectDir, readJson } from './config.js';
+import { vesperHome, mergeSettings, projectDir, readJson } from './config.js';
 import type { CustomCommand } from './custom-commands.js';
 import { loadCommandsFrom } from './custom-commands.js';
 import type { Skill } from './skills.js';
@@ -42,7 +42,7 @@ export interface Extensions {
 }
 
 export function userPluginsDir(): string {
-  return path.join(hearthHome(), 'plugins');
+  return path.join(vesperHome(), 'plugins');
 }
 
 interface Manifest {
@@ -54,7 +54,7 @@ interface Manifest {
 }
 
 function readManifest(dir: string): Manifest {
-  for (const f of ['plugin.json', '.hearth-plugin/plugin.json', '.claude-plugin/plugin.json']) {
+  for (const f of ['plugin.json', '.vesper-plugin/plugin.json', '.claude-plugin/plugin.json']) {
     const m = readJson<Manifest>(path.join(dir, f));
     if (m) return m;
   }
@@ -63,7 +63,7 @@ function readManifest(dir: string): Manifest {
 
 function substituteRoot<T>(value: T, root: string): T {
   return JSON.parse(
-    JSON.stringify(value).replace(/\$\{(HEARTH|CLAUDE)_PLUGIN_ROOT\}/g, root.replace(/\\/g, '\\\\').replace(/"/g, '\\"')),
+    JSON.stringify(value).replace(/\$\{(VESPER|CLAUDE)_PLUGIN_ROOT\}/g, root.replace(/\\/g, '\\\\').replace(/"/g, '\\"')),
   ) as T;
 }
 
@@ -111,8 +111,8 @@ export async function loadExtensions(cwd: string, trusted: boolean, settings: Se
     errors: [],
   };
   // Your own commands and skills.
-  ext.commands.push(...loadCommandsFrom(path.join(hearthHome(), 'commands'), 'user'));
-  ext.skills.push(...loadSkillsFrom(path.join(hearthHome(), 'skills'), 'user'));
+  ext.commands.push(...loadCommandsFrom(path.join(vesperHome(), 'commands'), 'user'));
+  ext.skills.push(...loadSkillsFrom(path.join(vesperHome(), 'skills'), 'user'));
   if (trusted) {
     ext.commands.push(...loadCommandsFrom(path.join(projectDir(cwd), 'commands'), 'project'));
     ext.skills.push(...loadSkillsFrom(path.join(projectDir(cwd), 'skills'), 'project'));

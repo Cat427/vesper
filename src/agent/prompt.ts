@@ -3,12 +3,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { PermissionMode } from '../config.js';
-import { findUp, hearthHome } from '../config.js';
+import { findUp, vesperHome } from '../config.js';
 import type { Skill } from '../skills.js';
 import type { AnyTool } from '../tools/types.js';
 
 /** Instruction files, most general first. */
-export const MEMORY_NAMES = ['AGENTS.md', 'HEARTH.md', 'CLAUDE.md'];
+export const MEMORY_NAMES = ['AGENTS.md', 'VESPER.md', 'CLAUDE.md'];
 
 export interface MemoryFile {
   path: string;
@@ -18,7 +18,7 @@ export interface MemoryFile {
 
 export function loadMemory(cwd: string): MemoryFile[] {
   const out: MemoryFile[] = [];
-  const userFile = path.join(hearthHome(), 'AGENTS.md');
+  const userFile = path.join(vesperHome(), 'AGENTS.md');
   if (fs.existsSync(userFile)) out.push({ path: userFile, scope: 'user', content: fs.readFileSync(userFile, 'utf8') });
   // Walk from the git root (or cwd) down to cwd, so deeper files come later and win.
   const gitDir = findUp(cwd, '.git');
@@ -73,7 +73,7 @@ export interface PromptOptions {
 
 export function buildSystemPrompt(o: PromptOptions): string {
   const parts: string[] = [];
-  parts.push(`You are Hearth, a coding agent working in the user's terminal on their own computer. You help with software tasks: writing and fixing code, explaining code, running commands, and managing projects. You act by calling tools; the user sees each tool call.
+  parts.push(`You are Vesper, a coding agent working in the user's terminal on their own computer. You help with software tasks: writing and fixing code, explaining code, running commands, and managing projects. You act by calling tools; the user sees each tool call.
 
 # How to work
 - Look before you change. Use Glob, Grep and Read to understand the code, then make focused changes with Edit (or Write for new files).

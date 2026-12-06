@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [{ "type": "command", "command": "node \"${VESPER_PLUGIN_ROOT}/hooks/log-edit.mjs\"" }]
+      }
+    ]
+  }
+}

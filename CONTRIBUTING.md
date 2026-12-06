@@ -1,12 +1,12 @@
-# Contributing to Hearth
+# Contributing to Vesper
 
 Thanks for helping! Bug reports, model compatibility notes and pull requests are all welcome.
 
 ## Setup
 
 ```sh
-git clone https://github.com/YOUR-NAME/hearth.git
-cd hearth
+git clone https://github.com/YOUR-NAME/vesper.git
+cd vesper
 npm install
 npm run dev -- --help     # run from source with tsx
 npm run build             # bundle to dist/cli.js
@@ -14,7 +14,7 @@ npm test                  # unit and end-to-end tests (no GPU needed)
 npm run typecheck
 ```
 
-The tests use a fake OpenAI-compatible server (`test/fake-server.ts`) that plays back scripted replies, including tool calls, thinking and slow streaming. To test the real thing, point Hearth at your own model server and run `/doctor`.
+The tests use a fake OpenAI-compatible server (`test/fake-server.ts`) that plays back scripted replies, including tool calls, thinking and slow streaming. To test the real thing, point Vesper at your own model server and run `/doctor`.
 
 ## Guidelines
 
@@ -33,4 +33,4 @@ If a model or server misbehaves (tool calls not recognized, thinking shown as te
 
 ## Layout
 
-See "How it works" in the [README](README.md). `AGENTS.md` describes the codebase for coding agents, including Hearth itself.
+See "How it works" in the [README](README.md). `AGENTS.md` describes the codebase for coding agents, including Vesper itself.

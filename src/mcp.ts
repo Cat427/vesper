@@ -49,7 +49,7 @@ export class McpManager {
   }
 
   private async connect(state: McpServerState, cfg: McpServerConfig): Promise<void> {
-    const client = new Client({ name: 'hearth', version: VERSION });
+    const client = new Client({ name: 'vesper', version: VERSION });
     const type = cfg.type ?? (cfg.url ? 'http' : 'stdio');
     if (type === 'stdio') {
       if (!cfg.command) throw new Error('no command set');

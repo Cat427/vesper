@@ -73,7 +73,7 @@ export class LlmClient {
   async resolveModel(): Promise<string> {
     if (this.settings.model) return this.settings.model;
     const models = await this.listModels();
-    if (!models.length) throw new Error('The server lists no models. Set one with --model or in ~/.hearth/settings.json.');
+    if (!models.length) throw new Error('The server lists no models. Set one with --model or in ~/.vesper/settings.json.');
     this.settings.model = models[0];
     return models[0];
   }

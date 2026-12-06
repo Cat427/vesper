@@ -17,9 +17,9 @@ let home: string;
 let server: FakeServer | undefined;
 
 beforeEach(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hearth-agent-'));
-  home = fs.mkdtempSync(path.join(os.tmpdir(), 'hearth-home-'));
-  process.env.HEARTH_HOME = home;
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vesper-agent-'));
+  home = fs.mkdtempSync(path.join(os.tmpdir(), 'vesper-home-'));
+  process.env.VESPER_HOME = home;
   fs.writeFileSync(path.join(dir, 'notes.txt'), 'line one\nline two\n');
 });
 afterEach(async () => {
@@ -231,7 +231,7 @@ describe('print mode (built CLI)', () => {
     const { spawn } = await import('node:child_process');
     const child = spawn(process.execPath, [cli, '-p', 'what is 2+2', '-u', server.url, '-m', 'fake', '--output-format', 'json'], {
       cwd: dir,
-      env: { ...process.env, HEARTH_HOME: home },
+      env: { ...process.env, VESPER_HOME: home },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let out = '';

@@ -1,10 +1,10 @@
-# Extending Hearth: commands, skills, hooks and plugins
+# Extending Vesper: commands, skills, hooks and plugins
 
-All of these are plain files. Put them in `~/.hearth/` for yourself, in `<project>/.hearth/` to share them with a project, or bundle them in a plugin. A complete example is in [`examples/plugins/hello-hearth`](../examples/plugins/hello-hearth).
+All of these are plain files. Put them in `~/.vesper/` for yourself, in `<project>/.vesper/` to share them with a project, or bundle them in a plugin. A complete example is in [`examples/plugins/hello-vesper`](../examples/plugins/hello-vesper).
 
 ## Slash commands
 
-A markdown file in `commands/` becomes a slash command named after the file: `~/.hearth/commands/review.md` is `/review`, and `commands/git/log.md` is `/git:log`.
+A markdown file in `commands/` becomes a slash command named after the file: `~/.vesper/commands/review.md` is `/review`, and `commands/git/log.md` is `/git:log`.
 
 ```markdown
 ---
@@ -46,7 +46,7 @@ Hooks run your shell commands at points in the agent's work. Configure them in `
       { "matcher": "Edit|Write", "hooks": [{ "type": "command", "command": "npx prettier --write \"$(jq -r .tool_input.file_path)\"" }] }
     ],
     "PreToolUse": [
-      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "~/.hearth/guard.sh", "timeout": 10 }] }
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "~/.vesper/guard.sh", "timeout": 10 }] }
     ]
   }
 }
@@ -54,14 +54,14 @@ Hooks run your shell commands at points in the agent's work. Configure them in `
 
 | Event | When | Matcher |
 |---|---|---|
-| `SessionStart` | Hearth starts | — |
+| `SessionStart` | Vesper starts | — |
 | `UserPromptSubmit` | you send a message | — |
 | `PreToolUse` | before a tool runs (before the permission check) | tool name (regex) |
 | `PostToolUse` | after a tool ran | tool name (regex) |
 | `Stop` | the model finished its answer | — |
 | `PreCompact` | before the conversation is summarized | — |
 
-The hook gets a JSON object on **stdin**: `hook_event_name`, `session_id`, `cwd`, and depending on the event `prompt`, `tool_name`, `tool_input`, `tool_response`, `last_message`. `HEARTH_PROJECT_DIR` is set too.
+The hook gets a JSON object on **stdin**: `hook_event_name`, `session_id`, `cwd`, and depending on the event `prompt`, `tool_name`, `tool_input`, `tool_response`, `last_message`. `VESPER_PROJECT_DIR` is set too.
 
 What the hook's result does:
 
@@ -119,17 +119,17 @@ my-plugin/
   tools/*.mjs
 ```
 
-In hook and MCP commands, `${HEARTH_PLUGIN_ROOT}` is the plugin's folder. Plugins in Claude Code's layout (`.claude-plugin/plugin.json`, `${CLAUDE_PLUGIN_ROOT}`) work too; their commands, skills, hooks and MCP servers load. Their agents don't.
+In hook and MCP commands, `${VESPER_PLUGIN_ROOT}` is the plugin's folder. Plugins in Claude Code's layout (`.claude-plugin/plugin.json`, `${CLAUDE_PLUGIN_ROOT}`) work too; their commands, skills, hooks and MCP servers load. Their agents don't.
 
 ```sh
-hearth plugin install owner/repo           # from GitHub
-hearth plugin install https://…/x.git     # any git URL
-hearth plugin install ./my-plugin         # a local folder (linked, so edits apply at once)
-hearth plugin list
-hearth plugin disable my-plugin
-hearth plugin remove my-plugin
+vesper plugin install owner/repo           # from GitHub
+vesper plugin install https://…/x.git     # any git URL
+vesper plugin install ./my-plugin         # a local folder (linked, so edits apply at once)
+vesper plugin list
+vesper plugin disable my-plugin
+vesper plugin remove my-plugin
 ```
 
-Inside Hearth, `/plugin` does the same. Restart Hearth after installing.
+Inside Vesper, `/plugin` does the same. Restart Vesper after installing.
 
 > **Plugins run code on your computer.** Read a plugin before installing it, as you would any script from the internet.

@@ -24,15 +24,15 @@ import { ResumePicker, TrustDialog } from './ui/Startup.js';
 import { loadHistory, transcriptToItems } from './ui/support.js';
 import { VERSION } from './version.js';
 
-const HELP = `Hearth ${VERSION}: a coding agent for local AI models
+const HELP = `Vesper ${VERSION}: a coding agent for local AI models
 
 Usage:
-  hearth [prompt]                 start a conversation (optionally with a first message)
-  hearth -p "prompt"              answer once and exit (for scripts; reads extra input from a pipe)
-  hearth -c                       continue the last conversation in this folder
-  hearth -r [id]                  resume a conversation (shows a list without an id)
-  hearth plugin <list|install|remove|enable|disable> [name]
-  hearth config <get|set|unset> [key] [value]
+  vesper [prompt]                 start a conversation (optionally with a first message)
+  vesper -p "prompt"              answer once and exit (for scripts; reads extra input from a pipe)
+  vesper -c                       continue the last conversation in this folder
+  vesper -r [id]                  resume a conversation (shows a list without an id)
+  vesper plugin <list|install|remove|enable|disable> [name]
+  vesper config <get|set|unset> [key] [value]
 
 Options:
   -m, --model <name>              model name on your server
@@ -51,7 +51,7 @@ Options:
   -v, --version
   -h, --help
 
-Settings live in ~/.hearth/settings.json; see docs/configuration.md.`;
+Settings live in ~/.vesper/settings.json; see docs/configuration.md.`;
 
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
@@ -101,7 +101,7 @@ async function main(): Promise<void> {
   let prompt = positionals.join(' ').trim();
   if (printMode && !process.stdin.isTTY) {
     // With a prompt on the command line, stdin is optional extra input: don't wait forever
-    // on a pipe nobody writes to (common when another program starts Hearth).
+    // on a pipe nobody writes to (common when another program starts Vesper).
     const piped = (await readStdin(prompt ? 300 : undefined)).trim();
     if (piped) prompt = prompt ? `${prompt}\n\n${piped}` : piped;
   }
@@ -213,13 +213,13 @@ async function main(): Promise<void> {
   for (const e of [...loaded.errors, ...ext.errors]) bannerLines.push({ level: 'warn', text: e });
   for (const s of mcp.servers.filter((x) => x.status === 'failed')) bannerLines.push({ level: 'warn', text: `MCP server ${s.name} failed: ${s.error}` });
   if (!fs.existsSync(userSettingsPath())) {
-    bannerLines.push({ text: `No settings yet; using ${settings.baseUrl}. Run \`hearth config set baseUrl <url>\` to point at your server.` });
+    bannerLines.push({ text: `No settings yet; using ${settings.baseUrl}. Run \`vesper config set baseUrl <url>\` to point at your server.` });
   }
   bannerLines.push({ text: '/help for commands · shift+tab to switch modes · esc to interrupt' });
   const banner: Item = {
     kind: 'banner',
     id: itemId(),
-    title: `Hearth ${VERSION}`,
+    title: `Vesper ${VERSION}`,
     subtitle: `${settings.model || '(model from server)'} @ ${settings.baseUrl}\n${cwd}`,
     lines: bannerLines,
   };
@@ -249,7 +249,7 @@ async function main(): Promise<void> {
   );
   await instance.waitUntilExit();
   if (exiting && agent.messages.length) {
-    console.log(`\nResume this conversation with: hearth --resume ${agent.session.id.slice(0, 8)}`);
+    console.log(`\nResume this conversation with: vesper --resume ${agent.session.id.slice(0, 8)}`);
   }
   process.exit(0);
 }
@@ -297,14 +297,14 @@ async function readStdin(firstDataTimeoutMs?: number): Promise<string> {
 }
 
 function fail(msg: string): never {
-  console.error(`hearth: ${msg}`);
+  console.error(`vesper: ${msg}`);
   process.exit(2);
 }
 
 // ---------------------------------------------------------- print mode
 
 async function printRun(agent: Agent, prompt: string, format: string, mcp: McpManager): Promise<void> {
-  if (!prompt) fail('no prompt given. Use: hearth -p "your question"');
+  if (!prompt) fail('no prompt given. Use: vesper -p "your question"');
   const ev = agent.events;
   let finalText = '';
   const out = (obj: unknown) => process.stdout.write(JSON.stringify(obj) + '\n');
@@ -376,7 +376,7 @@ function pluginCommand(args: string[]): void {
   }
   const settings = loadSettings(process.cwd(), isTrusted(process.cwd())).settings;
   const plugins = listPlugins(process.cwd(), isTrusted(process.cwd()), settings);
-  if (!plugins.length) console.log('No plugins installed. Install one with: hearth plugin install <git-url | owner/repo | folder>');
+  if (!plugins.length) console.log('No plugins installed. Install one with: vesper plugin install <git-url | owner/repo | folder>');
   for (const p of plugins) console.log(`${p.enabled ? '●' : '○'} ${p.name}${p.version ? ' ' + p.version : ''}  ${p.description ?? ''}  [${p.contents.join(', ')}]  ${p.dir}`);
 }
 
@@ -411,7 +411,7 @@ function configCommand(args: string[]): void {
   if (sub === 'path') return void console.log(file);
   console.log(`Settings file: ${file}\n`);
   console.log(JSON.stringify(cur, null, 2));
-  console.log('\nChange with: hearth config set <key> <value>   e.g. hearth config set baseUrl http://127.0.0.1:11434/v1');
+  console.log('\nChange with: vesper config set <key> <value>   e.g. vesper config set baseUrl http://127.0.0.1:11434/v1');
 }
 
 function setPath(obj: Record<string, unknown>, key: string, value: unknown): void {
@@ -427,7 +427,7 @@ function setPath(obj: Record<string, unknown>, key: string, value: unknown): voi
 }
 
 main().catch((e) => {
-  console.error(`hearth: ${(e as Error).stack ?? e}`);
+  console.error(`vesper: ${(e as Error).stack ?? e}`);
   process.exit(1);
 });
 

@@ -13,7 +13,7 @@ await build({
   packages: 'external',
   jsx: 'automatic',
   banner: { js: '#!/usr/bin/env node' },
-  define: { HEARTH_VERSION: JSON.stringify(pkg.version) },
+  define: { VESPER_VERSION: JSON.stringify(pkg.version) },
   logLevel: 'info',
 });
 chmodSync('dist/cli.js', 0o755);

@@ -1,10 +1,10 @@
-// Conversations are saved as JSON lines in ~/.hearth/projects/<folder>/<id>.jsonl,
+// Conversations are saved as JSON lines in ~/.vesper/projects/<folder>/<id>.jsonl,
 // one file per session, appended as the conversation goes. --continue picks the newest
 // one for this folder; --resume shows a list.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { hearthHome } from './config.js';
+import { vesperHome } from './config.js';
 import type { Message } from './llm/types.js';
 import { VERSION } from './version.js';
 
@@ -17,7 +17,7 @@ export type SessionEntry =
 
 export function projectSessionsDir(cwd: string): string {
   const slug = path.resolve(cwd).replace(/[^A-Za-z0-9]/g, '-');
-  return path.join(hearthHome(), 'projects', slug);
+  return path.join(vesperHome(), 'projects', slug);
 }
 
 export class Session {

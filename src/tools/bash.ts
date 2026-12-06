@@ -34,11 +34,11 @@ export function exec(
   opts: { cwd: string; env?: Record<string, string>; timeout?: number; signal?: AbortSignal; onData?: (s: string) => void; trackCwd?: boolean },
 ): Promise<ExecResult> {
   return new Promise((resolve) => {
-    const cwdFile = opts.trackCwd ? path.join(os.tmpdir(), `hearth-cwd-${process.pid}-${Date.now()}`) : undefined;
-    const script = cwdFile ? `${command}\n__hearth_ec=$?\npwd -P > '${cwdFile}' 2>/dev/null\nexit $__hearth_ec` : command;
+    const cwdFile = opts.trackCwd ? path.join(os.tmpdir(), `vesper-cwd-${process.pid}-${Date.now()}`) : undefined;
+    const script = cwdFile ? `${command}\n__vesper_ec=$?\npwd -P > '${cwdFile}' 2>/dev/null\nexit $__vesper_ec` : command;
     const child = spawn(shell(), ['-c', script], {
       cwd: opts.cwd,
-      env: { ...process.env, ...opts.env, HEARTH: '1', GIT_PAGER: 'cat', PAGER: 'cat', TERM: 'dumb' },
+      env: { ...process.env, ...opts.env, VESPER: '1', GIT_PAGER: 'cat', PAGER: 'cat', TERM: 'dumb' },
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });

@@ -1,4 +1,4 @@
-// Custom slash commands: markdown files in ~/.hearth/commands, .hearth/commands or a plugin's
+// Custom slash commands: markdown files in ~/.vesper/commands, .vesper/commands or a plugin's
 // commands/ folder. The file name is the command name (subfolders become "folder:name").
 //
 //   ---

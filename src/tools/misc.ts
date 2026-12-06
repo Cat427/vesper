@@ -94,7 +94,7 @@ export const WebFetchTool: Tool<FetchInput> = {
     try {
       const res = await fetch(url, {
         signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(30_000)]),
-        headers: { 'user-agent': 'hearth-agent (+https://github.com/)', accept: 'text/html,text/plain,application/json;q=0.9,*/*;q=0.5' },
+        headers: { 'user-agent': 'vesper-agent (+https://github.com/)', accept: 'text/html,text/plain,application/json;q=0.9,*/*;q=0.5' },
         redirect: 'follow',
       });
       const type = res.headers.get('content-type') ?? '';

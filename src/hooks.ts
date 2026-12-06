@@ -98,7 +98,7 @@ function runHook(command: string, input: string, cwd: string, timeout: number): 
   return new Promise((resolve) => {
     const child = spawn(process.env.SHELL?.endsWith('fish') ? '/bin/sh' : process.env.SHELL || '/bin/sh', ['-c', command], {
       cwd,
-      env: { ...process.env, HEARTH_PROJECT_DIR: cwd },
+      env: { ...process.env, VESPER_PROJECT_DIR: cwd },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdout = '';
