@@ -58,6 +58,8 @@ export interface Settings {
   /** How thinking levels are sent: reasoning_effort, chat_template_kwargs.enable_thinking, both, or none. */
   thinkingParam: 'both' | 'reasoning_effort' | 'chat_template_kwargs' | 'none';
   showThinking: boolean;
+  /** Start on a blank screen (old output moves up into the scrollback). */
+  clearOnStart: boolean;
   /** native = OpenAI tool calls, text = tools described in the prompt and parsed from <tool_call> tags, auto = try native then fall back. */
   toolCallFormat: 'auto' | 'native' | 'text';
   /** Shell command that starts the model server when it can't be reached. */
@@ -93,6 +95,7 @@ export const DEFAULT_SETTINGS: Settings = {
   thinking: 'medium',
   thinkingParam: 'both',
   showThinking: true,
+  clearOnStart: true,
   toolCallFormat: 'auto',
   autoCompact: true,
   autoCompactThreshold: 0.8,

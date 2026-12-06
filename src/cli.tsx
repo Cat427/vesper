@@ -108,6 +108,13 @@ async function main(): Promise<void> {
     if (piped) prompt = prompt ? `${prompt}\n\n${piped}` : piped;
   }
 
+  // Start on a blank screen, like a full-screen app, but keep what was there: scroll it up
+  // into the scrollback instead of erasing it. (Read from the user file only: project settings
+  // aren't trusted yet at this point.)
+  if (!printMode && process.stdout.isTTY && readJson<{ clearOnStart?: boolean }>(userSettingsPath())?.clearOnStart !== false) {
+    process.stdout.write('\n'.repeat(process.stdout.rows ?? 24) + '\x1b[H\x1b[2J');
+  }
+
   // ---------------------------------------------------------- trust
   const warnings = directoryWarnings(cwd);
   let trusted = isTrusted(cwd) || !!values.trust;
