@@ -23,6 +23,7 @@ import { itemId } from './ui/items.js';
 import type { TrustChoice } from './ui/Startup.js';
 import { ResumePicker, TrustDialog } from './ui/Startup.js';
 import { loadHistory, transcriptToItems } from './ui/support.js';
+import { pickTagline } from './ui/taglines.js';
 import { VERSION } from './version.js';
 
 const HELP = `Vesper ${VERSION}: a coding agent for local AI models
@@ -219,6 +220,7 @@ async function main(): Promise<void> {
   bannerLines.push({ text: '/help for commands · shift+tab to switch modes · esc to interrupt' });
   const banner: Item = {
     kind: 'banner',
+    tagline: pickTagline(),
     id: itemId(),
     title: `Vesper ${VERSION}`,
     subtitle: `${settings.model || 'model from server'} @ ${settings.baseUrl.replace(/^https?:\/\//, '')}\n${cwd.startsWith(os.homedir()) ? '~' + cwd.slice(os.homedir().length) : cwd}`,

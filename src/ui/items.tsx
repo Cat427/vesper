@@ -6,7 +6,7 @@ import { MASCOT, theme } from './theme.js';
 
 /** Something printed for good into the scrollback. */
 export type Item =
-  | { kind: 'banner'; id: string; lines: { text: string; level?: 'warn' | 'info' }[]; title: string; subtitle: string }
+  | { kind: 'banner'; id: string; lines: { text: string; level?: 'warn' | 'info' }[]; title: string; subtitle: string; tagline: string }
   | { kind: 'user'; id: string; text: string }
   | { kind: 'assistant'; id: string; text: string; first: boolean }
   | { kind: 'thinking'; id: string; text: string; ms: number; show: boolean }
@@ -98,8 +98,8 @@ function Banner({ item, width }: { item: Extract<Item, { kind: 'banner' }>; widt
             {showMascot ? null : <Text color={theme.accent}>✦ </Text>}
             <Text bold>{item.title}</Text>
           </Text>
-          <Text color={theme.dim} italic>
-            your evening star for code
+          <Text color={theme.dim} italic wrap="truncate-end">
+            {item.tagline}
           </Text>
           <Text> </Text>
           {item.subtitle.split('\n').map((l, i) => (

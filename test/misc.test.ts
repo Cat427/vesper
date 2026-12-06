@@ -12,6 +12,7 @@ import * as E from '../src/ui/editor.js';
 import { renderMarkdown, splitFinishedBlocks } from '../src/ui/markdown.js';
 import { expandPastes } from '../src/ui/PromptInput.js';
 import { userDisplayText } from '../src/ui/support.js';
+import { pickTagline, taglinesFor } from '../src/ui/taglines.js';
 
 describe('settings merge', () => {
   it('deep-merges and concatenates rule lists', () => {
@@ -158,5 +159,29 @@ describe('markdown', () => {
   it('strips Vesper additions from user text on resume', () => {
     expect(userDisplayText('fix it\n\n<file path="a">\n1\tx\n</file>')).toBe('fix it');
     expect(userDisplayText('<tool_response name="x">')).toBeUndefined();
+  });
+});
+
+describe('taglines', () => {
+  const at = (iso: string) => new Date(iso);
+  it('follow the time of day', () => {
+    // A Wednesday, so no special-day lines.
+    expect(taglinesFor(at('2026-12-02T08:00:00'))).toContain('coffee first, then code');
+    expect(taglinesFor(at('2026-12-02T14:00:00'))).toContain('bright skies, clean commits');
+    expect(taglinesFor(at('2026-12-02T18:30:00'))).toContain('your evening star for code');
+    expect(taglinesFor(at('2026-12-02T22:00:00'))).toContain('night owl hours, let\'s go');
+    expect(taglinesFor(at('2026-12-02T02:00:00'))).toContain('still up? me too');
+  });
+  it('covers every hour', () => {
+    for (let h = 0; h < 24; h++) expect(taglinesFor(new Date(2026, 11, 2, h)).length).toBeGreaterThan(0);
+  });
+  it('picks different lines', () => {
+    const seen = new Set(Array.from({ length: 60 }, () => pickTagline(at('2026-12-02T18:30:00'))));
+    expect(seen.size).toBeGreaterThan(2);
+  });
+  it('uses special days sometimes', () => {
+    const friday = at('2026-12-04T17:00:00');
+    expect(pickTagline(friday, () => 0)).toMatch(/Friday/);
+    expect(taglinesFor(friday)).toContain(pickTagline(friday, () => 0.9));
   });
 });

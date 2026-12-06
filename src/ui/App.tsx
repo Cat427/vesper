@@ -30,6 +30,7 @@ import { PromptInput } from './PromptInput.js';
 import type { Option } from './Select.js';
 import { Select } from './Select.js';
 import { FileIndex, appendHistory, transcriptToItems } from './support.js';
+import { pickTagline } from './taglines.js';
 import { SPINNER_FRAMES, TIPS, VERBS, theme } from './theme.js';
 
 export interface AppProps {
@@ -317,7 +318,7 @@ export function App(props: AppProps): React.ReactElement {
         agent.clear();
         agent.session = new Session(cwd);
         setTodos([]);
-        resetScreen([items[0]].filter((i) => i?.kind === 'banner'));
+        resetScreen(freshBanner(items));
         notice('info', 'Started a new conversation. /resume brings back the old one.');
       },
       resume: (file) => {
@@ -325,7 +326,7 @@ export function App(props: AppProps): React.ReactElement {
         agent.clear();
         agent.loadMessages(s.messages);
         agent.session = new Session(cwd, s.id);
-        resetScreen([...[items[0]].filter((i) => i?.kind === 'banner'), ...transcriptToItems(s.transcript, s.toolResults, agent.tools)]);
+        resetScreen([...freshBanner(items), ...transcriptToItems(s.transcript, s.toolResults, agent.tools)]);
         notice('info', 'Resumed the conversation.');
       },
       setThinking: (level) => {
@@ -712,6 +713,12 @@ export function App(props: AppProps): React.ReactElement {
       </Box>
     </>
   );
+}
+
+/** The welcome box again, with a new tagline for the current time. */
+function freshBanner(items: Item[]): Item[] {
+  const b = items[0];
+  return b?.kind === 'banner' ? [{ ...b, id: itemId(), tagline: pickTagline() }] : [];
 }
 
 function BtwBox({ btw, width, maxRows }: { btw: { question: string; answer: string; done: boolean; error?: string }; width: number; maxRows: number }) {
