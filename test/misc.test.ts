@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { mergeSettings, DEFAULT_SETTINGS, directoryWarnings } from '../src/config.js';
+import { mergeSettings, DEFAULT_SETTINGS, directoryWarnings, isTrusted, trustFolder } from '../src/config.js';
 import { expandCommand, splitArgs } from '../src/custom-commands.js';
 import { parseFrontmatter } from '../src/frontmatter.js';
 import { Hooks, matches } from '../src/hooks.js';
@@ -183,5 +183,24 @@ describe('taglines', () => {
     const friday = at('2026-12-04T17:00:00');
     expect(pickTagline(friday, () => 0)).toMatch(/Friday/);
     expect(taglinesFor(friday)).toContain(pickTagline(friday, () => 0.9));
+  });
+});
+
+describe('folder trust', () => {
+  it('covers subfolders, except when the trusted folder is home or /', () => {
+    const old = process.env.VESPER_HOME;
+    process.env.VESPER_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'vesper-trust-'));
+    try {
+      const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'vesper-proj-'));
+      trustFolder(proj);
+      expect(isTrusted(path.join(proj, 'sub', 'deeper'))).toBe(true);
+      trustFolder(os.homedir());
+      expect(isTrusted(os.homedir())).toBe(true);
+      expect(isTrusted(path.join(os.homedir(), 'Downloads', 'random-repo'))).toBe(false);
+      trustFolder('/');
+      expect(isTrusted('/opt/something')).toBe(false);
+    } finally {
+      process.env.VESPER_HOME = old;
+    }
   });
 });

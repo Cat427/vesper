@@ -202,7 +202,9 @@ export function isTrusted(cwd: string): boolean {
   const data = readJsonSafe<TrustFile>(trustPath());
   const dirs = data?.trusted ?? [];
   const target = path.resolve(cwd);
-  return dirs.some((d) => target === d || target.startsWith(d.endsWith(path.sep) ? d : d + path.sep));
+  // Trusting your home folder or / covers only that folder, not every project inside it.
+  const broad = (d: string) => d === os.homedir() || d === path.parse(d).root;
+  return dirs.some((d) => target === d || (!broad(d) && target.startsWith(d.endsWith(path.sep) ? d : d + path.sep)));
 }
 
 export function trustFolder(cwd: string): void {

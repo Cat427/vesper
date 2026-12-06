@@ -230,6 +230,9 @@ async function main(): Promise<void> {
   if (resumed) initialItems.push(...transcriptToItems(resumed.transcript, resumed.toolResults, tools));
 
   let exiting = false;
+  // Stop the terminal from echoing input before Ink takes over: Ink asks the terminal whether it
+  // supports the kitty keyboard protocol, and a fast answer would otherwise be printed as ^[[?0u.
+  if (process.stdin.isTTY) process.stdin.setRawMode(true);
   const instance = render(
     <App
       agent={agent}
