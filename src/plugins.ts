@@ -199,7 +199,7 @@ export function installPlugin(source: string): { ok: boolean; message: string } 
   const r = spawnSync('git', ['clone', '--depth', '1', repo, target], { encoding: 'utf8' });
   if (r.status !== 0) return { ok: false, message: `git clone failed:\n${r.stderr}` };
   const name = readManifest(target).name || guess;
-  return { ok: true, message: `Installed ${name}.` };
+  return { ok: true, message: `Installed ${name} into ${target}.` };
 }
 
 export function removePlugin(name: string): { ok: boolean; message: string } {

@@ -346,7 +346,7 @@ export function App(props: AppProps): React.ReactElement {
         agent.session = new Session(cwd);
         setTodos([]);
         resetScreen(freshBanner(items));
-        notice('info', 'New conversation');
+        notice('info', 'New conversation. /resume brings back the old one.');
       },
       resume: (file) => {
         const s = loadSession(file);

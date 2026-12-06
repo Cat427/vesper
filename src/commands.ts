@@ -149,7 +149,7 @@ export const BUILTIN_COMMANDS: SlashCommand[] = [
       }
       ctx.setModel(name);
       saveSetting('user', ctx.cwd, { model: name });
-      ctx.notice('info', `Model: ${name}`);
+      ctx.notice('info', `Model set to ${name} (saved).`);
     },
   },
   {
@@ -226,7 +226,7 @@ export const BUILTIN_COMMANDS: SlashCommand[] = [
     description: 'Add a folder to work in',
     run(ctx) {
       const dir = resolvePath(ctx.args.trim(), ctx.cwd);
-      if (!ctx.args.trim() || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return ctx.notice('error', 'Folder not found');
+      if (!ctx.args.trim() || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return ctx.notice('error', 'Give a folder that exists: /add-dir ../other-project');
       ctx.agent.permissions.extraDirs.push(dir);
       ctx.agent.note(`The user added the folder ${dir}; you may read and change files there too.`);
       ctx.notice('info', `Added ${dir}`);
@@ -368,7 +368,7 @@ Don't list every file or repeat generic advice. Look at README, package/build fi
             signal: AbortSignal.timeout(120_000),
           });
           const called = r.toolCalls.some((c) => c.function.name === 'ping');
-          lines.push(`${ok(called)} Tool calling ${called ? 'works' : `failed. Try "toolCallFormat": "text"`}`);
+          lines.push(`${ok(called)} Tool calling ${called ? 'works' : `didn't work; the model answered: ${JSON.stringify(r.content.slice(0, 120))}. Try "toolCallFormat": "text" in settings.`}`);
           if (r.usage) lines.push(`${ok(true)} Token usage reported`);
         } catch (e) {
           lines.push(`${ok(false)} Tool-call test failed: ${(e as Error).message}`);
@@ -387,7 +387,7 @@ Don't list every file or repeat generic advice. Look at README, package/build fi
     name: 'mcp',
     description: 'MCP servers',
     run(ctx) {
-      if (!ctx.mcp.servers.length) return ctx.print('No MCP servers');
+      if (!ctx.mcp.servers.length) return ctx.print('No MCP servers. Add them under "mcpServers" in settings.json or a .mcp.json file.');
       ctx.print(
         ctx.mcp.servers
           .map((s) => `**${s.name}**: ${s.status}${s.error ? ` (${s.error})` : ''}${s.tools.length ? '\n' + s.tools.map((t) => `  - ${t.name}`).join('\n') : ''}`)
@@ -431,7 +431,7 @@ Don't list every file or repeat generic advice. Look at README, package/build fi
     description: 'Skills',
     run(ctx) {
       const s = ctx.extensions.skills;
-      ctx.print(s.length ? s.map((x) => `- **${x.name}** (${x.source}): ${x.description}`).join('\n') : 'No skills', true);
+      ctx.print(s.length ? s.map((x) => `- **${x.name}** (${x.source}): ${x.description}`).join('\n') : 'No skills. Put a folder with a SKILL.md in ~/.vesper/skills/ or .vesper/skills/.', true);
     },
   },
   {

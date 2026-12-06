@@ -251,7 +251,7 @@ export function directoryWarnings(cwd: string): DirectoryWarning[] {
     out.push({ level: 'warn', text: `You're in a system folder (${dir}).` });
   }
   if (!findUp(dir, '.git')) {
-    out.push({ level: 'info', text: 'Not a git repo, so no undo.' });
+    out.push({ level: 'info', text: 'Not a git repository.' });
   }
   return out;
 }
