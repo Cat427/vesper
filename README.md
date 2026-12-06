@@ -34,6 +34,7 @@ Vesper reads your code, edits files, runs commands and checks its own work, usin
 - **Folder safety.** Vesper asks before trusting a new folder, warns if you start it in your home folder or a system folder, and asks before touching files outside the project.
 - **Thinking levels**: `off`, `low`, `medium`, `high`, `max`. Write "think hard" or "ultrathink" in a message to raise it for that one message.
 - **Resume conversations** with `vesper --continue` / `vesper --resume`.
+- **`/btw` side questions** while the model works, without interrupting it.
 - **Slash commands**: `/model`, `/think`, `/compact`, `/context`, `/resume`, `/init`, `/doctor` and more. You can add your own as markdown files.
 - **Plugins** bundle commands, skills, hooks, MCP servers and JavaScript tools. Plugins in Claude Code's format also load.
 - **Hooks** run your own scripts before or after tool calls, e.g. format on save or block a command.
@@ -95,7 +96,8 @@ Agents need a model that is good at **tool calling**. Recent coding-tuned models
 | `@src/app.ts` | attach a file (Tab completes paths) |
 | `!git status` | run a command yourself; the model sees the output |
 | `#always use pnpm` | save a note to AGENTS.md |
-| Esc | stop the model |
+| `/btw is this safe?` | ask a side question while it works; it doesn't interrupt and isn't saved to the conversation |
+| Esc | stop the model (or close a /btw answer) |
 | Shift+Tab | switch permission mode |
 | Ctrl+O | show or hide the model's thinking |
 | Ctrl+T | show or hide the todo list |

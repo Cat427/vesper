@@ -2,7 +2,7 @@ import { Box, Text } from 'ink';
 import React from 'react';
 import type { TodoItem, ToolDisplay } from '../tools/types.js';
 import { renderMarkdown, wrapLines } from './markdown.js';
-import { theme } from './theme.js';
+import { MASCOT, theme } from './theme.js';
 
 /** Something printed for good into the scrollback. */
 export type Item =
@@ -78,14 +78,36 @@ export function ItemView({ item, width }: { item: Item; width: number }): React.
 }
 
 function Banner({ item, width }: { item: Extract<Item, { kind: 'banner' }>; width: number }) {
+  // The mascot needs about 50 columns next to the text; on narrow terminals it steps aside.
+  const showMascot = width >= 50;
+  const textWidth = Math.max(10, width - 4 - (showMascot ? MASCOT[0].line.length + 3 : 0));
   return (
     <Box flexDirection="column" marginBottom={0}>
-      <Box borderStyle="round" borderColor={theme.accent} paddingX={1} flexDirection="column">
-        <Text>
-          <Text color={theme.accent}>✻ </Text>
-          <Text bold>{item.title}</Text>
-        </Text>
-        <Text color={theme.dim}>{item.subtitle}</Text>
+      <Box borderStyle="round" borderColor={theme.accent} paddingX={1} flexDirection="row">
+        {showMascot ? (
+          <Box flexDirection="column" marginRight={3} flexShrink={0}>
+            {MASCOT.map((m, i) => (
+              <Text key={i} color={m.color}>
+                {m.line}
+              </Text>
+            ))}
+          </Box>
+        ) : null}
+        <Box flexDirection="column" justifyContent="center" flexShrink={1}>
+          <Text>
+            {showMascot ? null : <Text color={theme.accent}>✦ </Text>}
+            <Text bold>{item.title}</Text>
+          </Text>
+          <Text color={theme.dim} italic>
+            your evening star for code
+          </Text>
+          <Text> </Text>
+          {item.subtitle.split('\n').map((l, i) => (
+            <Text key={i} color={theme.dim} wrap="truncate-middle">
+              {l.length > textWidth ? l.slice(0, Math.floor(textWidth / 2) - 1) + '…' + l.slice(-(Math.ceil(textWidth / 2) - 1)) : l}
+            </Text>
+          ))}
+        </Box>
       </Box>
       {item.lines.map((l, i) => (
         <Text key={i} color={l.level === 'warn' ? theme.warning : theme.dim}>

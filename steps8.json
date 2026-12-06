@@ -1,0 +1,1 @@
+[["wait", 2.5], ["snap", "banner with mascot"], ["type", "write me a long story"], ["key", "ENTER"], ["wait", 2], ["snap", "working words + tip"], ["type", "/btw is it done yet?"], ["key", "ENTER"], ["wait", 2.5], ["snap", "btw answer while working"], ["key", "ESC"], ["wait", 1.5], ["snap", "btw closed, task still running"]]

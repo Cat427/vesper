@@ -36,23 +36,7 @@ export async function summarize(
   signal?: AbortSignal,
   onText?: (t: string) => void,
 ): Promise<string> {
-  // Tool messages are flattened to text so this works whether or not the server has tools.
-  const flat: Message[] = [];
-  for (const m of messages) {
-    if (m.role === 'tool') flat.push({ role: 'user', content: `[tool result]\n${m.content.slice(0, 4000)}` });
-    else if (m.role === 'assistant') {
-      const calls = (m.tool_calls ?? []).map((c) => `[called ${c.function.name} ${c.function.arguments.slice(0, 500)}]`).join('\n');
-      flat.push({ role: 'assistant', content: [m.content ?? '', calls].filter(Boolean).join('\n') || '(no text)' });
-    } else if (m.role === 'user') flat.push(m);
-  }
-  // Merge consecutive messages of the same role; some chat templates insist on alternation.
-  const merged: Message[] = [];
-  for (const m of flat) {
-    const prev = merged[merged.length - 1];
-    if (prev && prev.role === m.role && (m.role === 'user' || m.role === 'assistant')) {
-      (prev as { content: string }).content += '\n\n' + (m.content ?? '');
-    } else merged.push({ ...m } as Message);
-  }
+  const merged = flattenConversation(messages);
   const ask = SUMMARY_PROMPT + (instructions ? `\n\nThe user also asked: ${instructions}` : '');
   if (merged.length && merged[merged.length - 1].role === 'user') {
     (merged[merged.length - 1] as { content: string }).content += `\n\n---\n${ask}`;
@@ -69,4 +53,28 @@ export async function summarize(
   const text = r.content.trim();
   if (!text) throw new Error('The model returned an empty summary.');
   return text;
+}
+
+/**
+ * The conversation as plain alternating user/assistant text: tool calls and results become
+ * text, so it works on any server, and runs of the same role are merged (some chat templates
+ * insist on alternation).
+ */
+export function flattenConversation(messages: Message[], perMessage = 4000): Message[] {
+  const flat: Message[] = [];
+  for (const m of messages) {
+    if (m.role === 'tool') flat.push({ role: 'user', content: `[tool result]\n${m.content.slice(0, perMessage)}` });
+    else if (m.role === 'assistant') {
+      const calls = (m.tool_calls ?? []).map((c) => `[called ${c.function.name} ${c.function.arguments.slice(0, 500)}]`).join('\n');
+      flat.push({ role: 'assistant', content: [m.content ?? '', calls].filter(Boolean).join('\n') || '(no text)' });
+    } else if (m.role === 'user') flat.push({ role: 'user', content: m.content.slice(0, perMessage * 2) });
+  }
+  const merged: Message[] = [];
+  for (const m of flat) {
+    const prev = merged[merged.length - 1];
+    if (prev && prev.role === m.role && (m.role === 'user' || m.role === 'assistant')) {
+      (prev as { content: string }).content += '\n\n' + (m.content ?? '');
+    } else merged.push({ ...m } as Message);
+  }
+  return merged;
 }

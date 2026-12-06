@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Agent, type AgentEvents, type PermissionAnswer } from '../src/agent/agent.js';
+import { askBtw } from '../src/agent/btw.js';
 import { buildSystemPrompt } from '../src/agent/prompt.js';
 import { DEFAULT_SETTINGS, type PermissionMode, type Settings } from '../src/config.js';
 import { Hooks } from '../src/hooks.js';
@@ -240,5 +241,27 @@ describe('print mode (built CLI)', () => {
     expect(code).toBe(0);
     const result = JSON.parse(out.trim().split('\n').pop()!);
     expect(result).toMatchObject({ type: 'result', ok: true, result: 'The answer is 4.' });
+  });
+});
+
+describe('/btw', () => {
+  it('answers from the conversation without adding to it', async () => {
+    const { agent, server } = await setup((req) => {
+      const m = msgs(req);
+      if (String(m[0].content).startsWith('You answer a quick side question')) return { text: 'It is a notes file.' };
+      return m.some((x) => x.role === 'tool') ? { text: 'Done reading.' } : { toolCalls: [{ name: 'Read', args: { file_path: 'notes.txt' } }] };
+    });
+    await agent.runTurn('read notes.txt');
+    const before = agent.messages.length;
+    let streamed = '';
+    const answer = await askBtw(agent.client, agent.messages, 'what kind of file is it?', 32768, (t) => (streamed += t), new AbortController().signal);
+    expect(answer).toBe('It is a notes file.');
+    expect(streamed).toBe(answer);
+    expect(agent.messages.length).toBe(before);
+    const btwReq = server.requests[server.requests.length - 1];
+    expect(btwReq.tools).toBeUndefined();
+    const prompt = String(msgs(btwReq)[1].content);
+    expect(prompt).toContain('line two'); // saw the tool result from the conversation
+    expect(prompt).toContain('My side question: what kind of file is it?');
   });
 });

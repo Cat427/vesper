@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import { parseArgs } from 'node:util';
 import { render } from 'ink';
 import React from 'react';
@@ -220,7 +221,7 @@ async function main(): Promise<void> {
     kind: 'banner',
     id: itemId(),
     title: `Vesper ${VERSION}`,
-    subtitle: `${settings.model || '(model from server)'} @ ${settings.baseUrl}\n${cwd}`,
+    subtitle: `${settings.model || 'model from server'} @ ${settings.baseUrl.replace(/^https?:\/\//, '')}\n${cwd.startsWith(os.homedir()) ? '~' + cwd.slice(os.homedir().length) : cwd}`,
     lines: bannerLines,
   };
   const initialItems: Item[] = [banner];

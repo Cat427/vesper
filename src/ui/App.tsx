@@ -4,6 +4,7 @@ import { Box, Static, Text, useApp, useStdout, useWindowSize } from 'ink';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import wrapAnsi from 'wrap-ansi';
 import type { Agent, PermissionAnswer, PermissionRequest } from '../agent/agent.js';
+import { askBtw } from '../agent/btw.js';
 import { loadMemory } from '../agent/prompt.js';
 import type { CommandContext, UsageStats } from '../commands.js';
 import { allCommands, findCommand } from '../commands.js';
@@ -29,7 +30,7 @@ import { PromptInput } from './PromptInput.js';
 import type { Option } from './Select.js';
 import { Select } from './Select.js';
 import { FileIndex, appendHistory, transcriptToItems } from './support.js';
-import { SPINNER_FRAMES, VERBS, theme } from './theme.js';
+import { SPINNER_FRAMES, TIPS, VERBS, theme } from './theme.js';
 
 export interface AppProps {
   agent: Agent;
@@ -90,6 +91,9 @@ export function App(props: AppProps): React.ReactElement {
   const [hint, setHint] = useState<string>();
   const [history, setHistory] = useState(props.history);
   const [customStatus, setCustomStatus] = useState<string>();
+  const [btw, setBtw] = useState<{ question: string; answer: string; done: boolean; error?: string }>();
+  const btwAbort = useRef<AbortController | undefined>(undefined);
+  const btwOpen = useRef(false);
 
   const pending = useRef('');
   const firstBlock = useRef(true);
@@ -261,6 +265,38 @@ export function App(props: AppProps): React.ReactElement {
     [props, stdout],
   );
 
+  const askSide = useCallback(
+    (question: string) => {
+      const q = question.trim();
+      if (!q) {
+        notice('info', 'Usage: /btw <question>. Ask something on the side; Vesper keeps working.');
+        return;
+      }
+      btwAbort.current?.abort();
+      const ac = new AbortController();
+      btwAbort.current = ac;
+      btwOpen.current = true;
+      setBtw({ question: q, answer: '', done: false });
+      askBtw(agent.client, agent.messages, q, agent.settings.contextWindow, (t) => {
+        if (!ac.signal.aborted) setBtw((b) => (b ? { ...b, answer: b.answer + t } : b));
+      }, ac.signal)
+        .then(() => {
+          if (!ac.signal.aborted) setBtw((b) => (b ? { ...b, done: true } : b));
+        })
+        .catch((e: Error) => {
+          if (!ac.signal.aborted) setBtw((b) => (b ? { ...b, done: true, error: e.message } : b));
+        });
+    },
+    [agent, notice],
+  );
+
+  const closeBtw = useCallback(() => {
+    btwAbort.current?.abort();
+    btwAbort.current = undefined;
+    btwOpen.current = false;
+    setBtw(undefined);
+  }, []);
+
   const commandContext = useCallback(
     (args: string): CommandContext => ({
       agent,
@@ -309,9 +345,10 @@ export function App(props: AppProps): React.ReactElement {
       suspend: async (fn) => {
         await app.suspendTerminal(fn);
       },
+      btw: askSide,
       exit,
     }),
-    [agent, cwd, props, add, notice, pick, runPrompt, resetScreen, items, exit, app],
+    [agent, cwd, props, add, notice, pick, runPrompt, resetScreen, items, exit, app, askSide],
   );
 
   const submit = useCallback(
@@ -322,6 +359,12 @@ export function App(props: AppProps): React.ReactElement {
       if (history[history.length - 1] !== text) {
         setHistory((h) => [...h, text]);
         appendHistory(cwd, text);
+      }
+      // /btw runs right away, even while the agent works, and stays out of the conversation.
+      const side = /^\/btw(?:\s+([\s\S]*))?$/.exec(text);
+      if (side) {
+        askSide(side[1] ?? '');
+        return;
       }
       if (busyRef.current) {
         queueRef.current.push(text);
@@ -440,6 +483,11 @@ export function App(props: AppProps): React.ReactElement {
       const now = Date.now();
       switch (key) {
         case 'escape':
+          // Esc closes a /btw answer first, without stopping the main task.
+          if (btwOpen.current) {
+            closeBtw();
+            return;
+          }
           if (busyRef.current) {
             agent.interrupt();
             return;
@@ -529,8 +577,10 @@ export function App(props: AppProps): React.ReactElement {
   const liveLines = useMemo(() => {
     if (!liveText.trim()) return [];
     const rendered = wrapAnsi(renderMarkdown(liveText, width - 2), width - 2, { hard: true, trim: false }).split('\n');
-    return rendered.slice(-Math.max(3, maxLiveRows - 4 - tools.length * 2));
-  }, [liveText, width, maxLiveRows, tools.length]);
+    // Leave room for the spinner + tip, running tools and an open /btw box.
+    const btwRows = btw ? Math.max(4, Math.floor(maxLiveRows / 2)) + 4 : 0;
+    return rendered.slice(-Math.max(3, maxLiveRows - 5 - tools.length * 2 - btwRows));
+  }, [liveText, width, maxLiveRows, tools.length, btw]);
 
   const ctxPct = Math.round((contextTokens / agent.settings.contextWindow) * 100);
   const modeColor = { default: theme.dim, acceptEdits: theme.edits, plan: theme.plan, auto: theme.auto, yolo: theme.error }[mode];
@@ -623,6 +673,7 @@ export function App(props: AppProps): React.ReactElement {
             <Todos todos={todos} />
           </Box>
         ) : null}
+        {btw ? <BtwBox btw={btw} width={width} maxRows={Math.max(4, Math.floor(maxLiveRows / 2))} /> : null}
         {queue.length ? (
           <Box flexDirection="column" marginTop={1}>
             {queue.map((q, i) => (
@@ -663,6 +714,28 @@ export function App(props: AppProps): React.ReactElement {
   );
 }
 
+function BtwBox({ btw, width, maxRows }: { btw: { question: string; answer: string; done: boolean; error?: string }; width: number; maxRows: number }) {
+  const body = btw.error
+    ? btw.error
+    : btw.answer.trim()
+      ? renderMarkdown(btw.answer.trim(), width - 4)
+      : '';
+  const lines = body ? body.split('\n') : [];
+  const shown = lines.length > maxRows ? ['…', ...lines.slice(-(maxRows - 1))] : lines;
+  return (
+    <Box flexDirection="column" borderStyle="round" borderColor={theme.auto} paddingX={1} marginTop={1}>
+      <Text color={theme.auto} wrap="truncate-end">
+        /btw {btw.question}
+      </Text>
+      {shown.length ? <Text color={btw.error ? theme.error : undefined}>{shown.join('\n')}</Text> : null}
+      <Box flexDirection="row">
+        {btw.done ? null : <Spinner color={theme.auto} />}
+        <Text color={theme.dim}>{btw.done ? 'esc to close · not saved to the conversation' : ' answering on the side…'}</Text>
+      </Box>
+    </Box>
+  );
+}
+
 function Spinner({ color }: { color: string }) {
   const [i, setI] = useState(0);
   useEffect(() => {
@@ -674,21 +747,32 @@ function Spinner({ color }: { color: string }) {
 
 function Working({ start, chars, status }: { start: number; chars: React.RefObject<number>; status?: string }) {
   const [, tick] = useState(0);
-  const verb = useMemo(() => VERBS[Math.floor(Math.random() * VERBS.length)], []);
+  const first = useMemo(() => Math.floor(Math.random() * VERBS.length), []);
+  const tip = useMemo(() => TIPS[Math.floor(Math.random() * TIPS.length)], []);
   useEffect(() => {
     const t = setInterval(() => tick((x) => x + 1), 500);
     return () => clearInterval(t);
   }, []);
+  const elapsed = Date.now() - start;
+  // Local models can take a while: pick a new word every 8 seconds.
+  const verb = VERBS[(first + Math.floor(elapsed / 8000)) % VERBS.length];
   const tokens = Math.round((chars.current ?? 0) / 3.5);
   return (
-    <Box marginTop={1} flexDirection="row">
-      <Spinner color={theme.accent} />
-      <Text color={theme.accent}> {status ?? verb}…</Text>
-      <Text color={theme.dim}>
-        {' '}
-        ({formatDuration(Date.now() - start)}
-        {tokens ? ` · ↓ ${tokens >= 1000 ? (tokens / 1000).toFixed(1) + 'k' : tokens} tokens` : ''} · esc to interrupt)
-      </Text>
+    <Box marginTop={1} flexDirection="column">
+      <Box flexDirection="row">
+        <Spinner color={theme.accent} />
+        <Text color={theme.accent}> {status ?? verb}…</Text>
+        <Text color={theme.dim} wrap="truncate-end">
+          {' '}
+          ({formatDuration(elapsed)}
+          {tokens ? ` · ↓ ${tokens >= 1000 ? (tokens / 1000).toFixed(1) + 'k' : tokens} tokens` : ''} · esc to interrupt)
+        </Text>
+      </Box>
+      <Box paddingLeft={2}>
+        <Text color={theme.dim} wrap="truncate-end">
+          ⎿ Tip: {tip}
+        </Text>
+      </Box>
     </Box>
   );
 }

@@ -46,6 +46,8 @@ export interface CommandContext {
   setMode(mode: PermissionMode): void;
   setModel(model: string): void;
   reloadMemory(): void;
+  /** Ask a side question (/btw); works while the agent is busy. */
+  btw(question: string): void;
   /** Hand the terminal to a child program (an editor) and redraw afterwards. */
   suspend(fn: () => void | Promise<void>): Promise<void>;
   exit(): void;
@@ -92,6 +94,14 @@ export const BUILTIN_COMMANDS: SlashCommand[] = [
           `\n\n## Prompt tricks\n- \`@path/to/file\` attaches a file\n- \`!command\` runs a shell command yourself and shows the output to the model\n- \`#note\` saves a note to AGENTS.md\n- \`think hard\` or \`ultrathink\` raises the thinking level for one message`,
         true,
       );
+    },
+  },
+  {
+    name: 'btw',
+    argHint: '<question>',
+    description: 'Ask a quick side question; works while Vesper is busy and is not added to the conversation',
+    run(ctx) {
+      ctx.btw(ctx.args);
     },
   },
   {
@@ -295,7 +305,7 @@ Don't list every file or repeat generic advice. Look at README, package/build fi
     run(ctx) {
       const u = ctx.usage;
       const tps = u.generatingMs ? (u.completionTokens / (u.generatingMs / 1000)).toFixed(1) : '–';
-      ctx.print(`- Requests: ${u.requests}\n- Prompt tokens: ${k(u.promptTokens)}\n- Generated tokens: ${k(u.completionTokens)}\n- Average speed: ${tps} tokens/s\n- Cost: $0.00, it's your own computer 🔥`, true);
+      ctx.print(`- Requests: ${u.requests}\n- Prompt tokens: ${k(u.promptTokens)}\n- Generated tokens: ${k(u.completionTokens)}\n- Average speed: ${tps} tokens/s\n- Cost: $0.00, it's your own computer ✦`, true);
     },
   },
   {
