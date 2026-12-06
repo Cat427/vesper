@@ -161,6 +161,56 @@ const DANGEROUS: { re: RegExp; why: string }[] = [
 
 export function dangerReason(cmd: string): string | undefined {
   for (const d of DANGEROUS) if (d.re.test(cmd)) return d.why;
+  for (const seg of splitShell(cmd)) {
+    const words = shellWords(stripPrefix(seg));
+    const name = path.basename(words[0] ?? '');
+    if (DELETERS.has(name)) return 'deletes or wipes files';
+    if (name === 'find' && words.some((w) => w === '-delete' || w === '-exec' || w === '-execdir')) return 'deletes files or runs commands on them';
+    if (INLINE_CODE[name]?.some((flag) => words.includes(flag))) return 'runs inline code that can\'t be checked';
+    if (/^[gmn]?awk$/.test(name) && words.some((w) => /\bsystem\s*\(|\|\s*"?(sh|bash)/.test(w))) return 'runs inline code that can\'t be checked';
+  }
+  return undefined;
+}
+
+/** Commands whose job is deleting or destroying data: these never go to the model's judgment. */
+const DELETERS = new Set(['rm', 'rmdir', 'unlink', 'shred', 'truncate', 'wipe', 'srm', 'trash', 'trash-put', 'gio']);
+
+/** Interpreters with a flag that runs code given on the command line. */
+const INLINE_CODE: Record<string, string[]> = {
+  python: ['-c'], python3: ['-c'], node: ['-e', '-p', '--eval', '--print'], deno: ['eval'], bun: ['-e', '--eval'],
+  perl: ['-e', '-E'], ruby: ['-e'], php: ['-r'], bash: ['-c'], sh: ['-c'], zsh: ['-c'], fish: ['-c'], dash: ['-c'],
+  xargs: ['rm', 'sh', 'bash', 'shred', 'unlink'],
+};
+
+/** Split one simple command into words, removing quotes. */
+export function shellWords(seg: string): string[] {
+  const out: string[] = [];
+  for (const m of seg.matchAll(/"((?:\\.|[^"\\])*)"|'([^']*)'|(\S+)/g)) out.push(m[1] ?? m[2] ?? m[3]);
+  return out;
+}
+
+const HARMLESS_PATHS = ['/dev/null', '/dev/stdout', '/dev/stderr', '/dev/stdin', '/tmp'];
+
+/**
+ * The first path in a command that points outside the allowed folders (~, absolute paths, ..),
+ * including redirect targets and --flag=/path values.
+ */
+export function outsidePath(cmd: string, inWorkspace: (p: string) => boolean, cwd: string): string | undefined {
+  for (const seg of splitShell(cmd)) {
+    for (let word of shellWords(seg)) {
+      word = word.replace(/^[0-9]*[<>]+&?/, ''); // >file, 2>>file
+      for (const part of word.split(/=(?=[~/.$])/).slice(word.startsWith('-') ? 1 : 0)) {
+        let p = part;
+        if (/^(\$HOME|\$\{HOME\})(\/|$)/.test(p)) p = os.homedir() + p.replace(/^(\$HOME|\$\{HOME\})/, '');
+        else if (p === '~' || p.startsWith('~/')) p = os.homedir() + p.slice(1);
+        else if (!(p.startsWith('/') || p === '..' || p.startsWith('../') || p.includes('/../') || p.endsWith('/..'))) continue;
+        if (/^[a-z]+:\/\//i.test(part)) continue; // URL
+        const full = path.resolve(cwd, p);
+        if (HARMLESS_PATHS.some((h) => full === h || full.startsWith(h + '/'))) continue;
+        if (!inWorkspace(full)) return part;
+      }
+    }
+  }
   return undefined;
 }
 
@@ -309,16 +359,19 @@ export class Permissions {
         return { behavior: 'ask', suggestion };
       }
       case 'exec': {
+        const outside = isBash ? outsidePath(cmd, (p) => this.inWorkspace(p), this.cwd) : undefined;
+        const outsideNote = outside ? `This command uses ${outside}, which is outside your project folder.` : undefined;
         const readOnly = isBash && isReadOnlyCommand(cmd, this.settings.autoMode.safeCommands);
-        if (readOnly) return { behavior: 'allow' };
-        if (this.mode === 'plan') return { behavior: 'deny', reason: planModeReason };
-        const danger = isBash ? dangerReason(cmd) : undefined;
+        if (readOnly && !outside) return { behavior: 'allow' };
+        if (this.mode === 'plan' && !readOnly) return { behavior: 'deny', reason: planModeReason };
         if (allowed) return { behavior: 'allow' }; // the user explicitly allowed it
-        if (this.mode === 'auto') {
-          if (danger) return { behavior: 'ask', warning: `This command ${danger}.`, suggestion };
-          return { behavior: 'classify', suggestion };
-        }
-        return { behavior: 'ask', warning: danger ? `This command ${danger}.` : undefined, suggestion };
+        if (readOnly) return { behavior: 'ask', warning: outsideNote, suggestion };
+        const danger = isBash ? dangerReason(cmd) : undefined;
+        const warning = danger ? `This command ${danger}.` : outsideNote;
+        // Deleting, touching files outside the project and unreadable inline code always ask:
+        // the model's judgment is only used for commands that stay inside the project.
+        if (this.mode === 'auto' && !warning) return { behavior: 'classify', suggestion };
+        return { behavior: 'ask', warning, suggestion };
       }
       case 'network':
         if (allowed) return { behavior: 'allow' };

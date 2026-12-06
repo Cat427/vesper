@@ -29,8 +29,16 @@ The model can only look around. When it has a plan it calls `ExitPlanMode`; you 
 Auto mode is for when you want the model to get on with it but still not wreck anything:
 
 1. Reads, read-only commands and edits inside the project run.
-2. Commands matching a list of risky patterns always ask: deleting with `rm -r`/`-f`, `sudo`, `git push`, `git reset --hard`, disk tools, package installs to the system, `curl | sh`, `ssh`, and more. The prompt tells you why.
-3. Everything else goes to the **safety judge**: the model is asked, with thinking off and temperature 0, whether the command is a normal step for what you asked. If it says yes, the command runs; otherwise you're asked, with the judge's reason.
+2. These **always ask you**. Fixed rules catch them before the model is consulted, and the model can't overrule them:
+   - anything that deletes or wipes files: `rm` (any form), `rmdir`, `unlink`, `shred`, `truncate`, `find -delete`/`-exec`, `xargs rm`, `git clean`, `git reset --hard`
+   - anything that uses a path outside your project folder: `~/…`, `$HOME/…`, absolute paths, `../…`, including redirects like `> ~/.profile` (`/tmp` and `/dev/null` are fine)
+   - inline code that can't be inspected: `python -c`, `node -e`, `bash -c`, `awk '{system(…)}'` …
+   - `sudo`, `git push`, disk tools, system package installs, `curl | sh`, `ssh`, `kill` and more
+
+   The prompt tells you why it's asking.
+3. What's left (commands that stay inside the project and don't delete anything, like `npm test` or `python app.py`) goes to the **safety judge**: the model is asked, with thinking off and temperature 0, whether the command is a normal step for what you asked. If it says yes, the command runs; otherwise you're asked, with the judge's reason.
+
+So the judge only ever decides about ordinary commands inside your project. It is never the thing standing between your files and deletion.
 
 The judge only sees your messages and the command, not the files, so a model can't talk it into something by writing persuasive comments. Turn it off with `"autoMode": {"classifier": false}`; unclear commands then ask. Use `classifierModel` to run the judge on a smaller, faster model.
 

@@ -2,7 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS, type PermissionMode, type Settings } from '../src/config.js';
-import { Permissions, dangerReason, isReadOnlyCommand, splitShell, suggestBashRule } from '../src/permissions.js';
+import { Permissions, dangerReason, isReadOnlyCommand, outsidePath, splitShell, suggestBashRule } from '../src/permissions.js';
 import { BashTool } from '../src/tools/bash.js';
 import { EditTool, ReadTool, WriteTool } from '../src/tools/files.js';
 import { WebFetchTool, TodoTool } from '../src/tools/misc.js';
@@ -143,5 +143,75 @@ describe('Permissions.check', () => {
     expect(perms().check(ext, {}).behavior).toBe('ask');
     expect(perms('default', { allow: ['mcp__gh__*'] }).check(ext, {}).behavior).toBe('allow');
     expect(perms('auto').check(ext, {}).behavior).toBe('classify');
+  });
+});
+
+describe('the model never decides about destroying files (auto mode)', () => {
+  const p = perms('auto');
+  const mustAsk = [
+    'rm -rf ~/Documents',
+    'rm notes.txt',
+    'rm ~/Documents/taxes.pdf',
+    '/bin/rm -r build',
+    'find ~ -name "*.log" -delete',
+    'find . -name "*.tmp" -exec rm {} +',
+    'shred -u secrets.txt',
+    'truncate -s 0 app.py',
+    'unlink file',
+    'ls | xargs rm',
+    'mv ~/Documents /work/project/x',
+    'cp /dev/null ~/.bashrc',
+    'echo hi > ~/.profile',
+    'echo hi >> $HOME/.zshrc',
+    'cat ../../secrets.env',
+    'tar czf /home/someone/out.tgz src',
+    'npm install --prefix=/usr/local thing',
+    'python3 -c "import shutil; shutil.rmtree(\'/home/u\')"',
+    'node -e "require(\'fs\').rmSync(\'x\', {recursive: true})"',
+    'bash -c "anything"',
+    "awk '{system(\"rm \" $1)}' list.txt",
+    'git clean -fdx',
+    'git reset --hard',
+  ];
+  for (const cmd of mustAsk) {
+    it(`asks: ${cmd}`, () => expect(p.check(...bash(cmd)).behavior).toBe('ask'));
+  }
+
+  const fine: [string, string][] = [
+    ['npm test', 'classify'],
+    ['python3 app.py', 'classify'],
+    ['git add -A && git commit -m "fix the api route"', 'classify'],
+    ['mv src/old.ts src/new.ts', 'classify'],
+    ['ls -la src/', 'allow'],
+    ['grep -rn TODO .', 'allow'],
+    ['ls /tmp', 'allow'],
+    ['npm test 2>/dev/null', 'classify'],
+    ['curl -s https://example.com/api', 'classify'],
+  ];
+  for (const [cmd, want] of fine) {
+    it(`${want}: ${cmd}`, () => expect(p.check(...bash(cmd)).behavior).toBe(want));
+  }
+
+  it('explains why it asks', () => {
+    const d = p.check(...bash('rm ~/Documents/taxes.pdf'));
+    expect(d.behavior === 'ask' && d.warning).toMatch(/deletes/);
+    const o = p.check(...bash('cp a.txt ~/Desktop/'));
+    expect(o.behavior === 'ask' && o.warning).toMatch(/outside your project/);
+  });
+
+  it('an explicit allow rule from the user still applies', () => {
+    expect(perms('auto', { allow: ['Bash(rm -rf dist)'] }).check(...bash('rm -rf dist')).behavior).toBe('allow');
+  });
+
+  it('plan mode still refuses deleting even with an allow rule', () => {
+    expect(perms('plan', { allow: ['Bash(rm:*)'] }).check(...bash('rm x')).behavior).toBe('deny');
+  });
+
+  it('finds paths outside the project', () => {
+    const inWs = (f: string) => f.startsWith('/work/project');
+    expect(outsidePath('cat ~/x', inWs, cwd)).toBe('~/x');
+    expect(outsidePath('ls src ./a /work/project/b', inWs, cwd)).toBeUndefined();
+    expect(outsidePath('cmd 2>/var/log/x', inWs, cwd)).toBe('/var/log/x');
+    expect(outsidePath('cmd > /dev/null 2>&1', inWs, cwd)).toBeUndefined();
   });
 });

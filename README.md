@@ -28,7 +28,7 @@ Hearth reads your code, edits files, runs commands and checks its own work, usin
   - *default*: asks before every change
   - *accept edits*: edits files in the project without asking
   - *plan*: read-only; the model writes a plan for you to approve
-  - *auto*: safe steps run on their own, risky ones ask, and unclear ones are judged by the model
+  - *auto*: safe steps inside the project run on their own. Deleting files, touching anything outside the project, or other risky commands always ask you; the model only judges ordinary commands
   - *yolo* (`--yolo`): no checks
 - **Rules** like `Bash(npm test:*)` or `Edit(src/**)` to always allow or always block things.
 - **Folder safety.** Hearth asks before trusting a new folder, warns if you start it in your home folder or a system folder, and asks before touching files outside the project.
