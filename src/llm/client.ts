@@ -13,8 +13,20 @@ export class ServerUnreachableError extends Error {
 
 export class ApiError extends Error {
   constructor(public status: number, public body: string) {
-    super(`Server error ${status}: ${body.slice(0, 500)}`);
+    super(`Server error ${status}: ${errorText(body)}`);
   }
+}
+
+/** The server's own message from an OpenAI-style error body, or the raw body. */
+export function errorText(body: string): string {
+  try {
+    const j = JSON.parse(body) as { error?: { message?: string } | string; message?: string; detail?: string };
+    const msg = typeof j.error === 'string' ? j.error : (j.error?.message ?? j.message ?? j.detail);
+    if (msg) return msg.slice(0, 500);
+  } catch {
+    // not JSON
+  }
+  return body.slice(0, 500);
 }
 
 const EFFORT: Record<ThinkingLevel, string> = {
@@ -97,6 +109,19 @@ export class LlmClient {
     return false;
   }
 
+  /** After a 404: if the model name is what the server doesn't know, say so and list what it has. */
+  private async checkModel(model: string): Promise<void> {
+    let models: string[];
+    try {
+      models = await this.listModels(AbortSignal.timeout(3000));
+    } catch {
+      return;
+    }
+    if (models.length && !models.includes(model)) {
+      throw new Error(`The server has no model "${model}". It has: ${models.join(', ')}. Pick one with /model.`);
+    }
+  }
+
   async chat(req: ChatRequest, handlers: StreamHandlers = {}): Promise<ChatResult> {
     if (!req.model && !this.settings.model) await this.resolveModel();
     const body: Record<string, unknown> = {
@@ -126,7 +151,11 @@ export class LlmClient {
       if ((err as Error).name === 'AbortError') throw err;
       throw new ServerUnreachableError(this.settings.baseUrl, (err as { cause?: unknown }).cause ?? err);
     }
-    if (!res.ok || !res.body) throw new ApiError(res.status, await res.text());
+    if (!res.ok || !res.body) {
+      const text = await res.text();
+      if (res.status === 404 && body.model) await this.checkModel(String(body.model));
+      throw new ApiError(res.status, text);
+    }
 
     let content = '';
     let reasoning = '';
