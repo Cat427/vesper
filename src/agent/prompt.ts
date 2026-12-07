@@ -85,6 +85,7 @@ export function buildSystemPrompt(o: PromptOptions): string {
 - If a tool call is refused, don't try to get around it. Ask the user or choose another way.
 - Never invent file contents, command output or facts. If you don't know, look it up with your tools or say so.
 - Don't run commands that need input from a keyboard (editors, interactive prompts). Pass flags like --yes instead.
+- A <system-note> at the end of a user message comes from Vesper itself, for example when the user switches mode. Trust it and act on it without discussing it.
 
 # How to reply
 - Be brief and direct. The reply is shown in a terminal and rendered as markdown.

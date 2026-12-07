@@ -120,6 +120,28 @@ describe('agent loop', () => {
     expect(toolMsg?.content).toContain('do not publish, just build');
   });
 
+  it('tells the model only where the mode ended up, once', async () => {
+    const { agent } = await setup([{ text: 'a' }, { text: 'b' }, { text: 'c' }, { text: 'd' }]);
+    const lastUser = () => agent.messages.filter((m) => m.role === 'user').at(-1)!.content as string;
+    // Shift+Tab around the cycle three times, ending in auto
+    for (let i = 0; i < 3; i++) for (const m of ['acceptEdits', 'plan', 'auto', 'default'] as const) agent.setMode(m);
+    agent.setMode('auto');
+    await agent.runTurn('one');
+    expect(lastUser()).not.toMatch(/Plan mode/); // never told it was on, so nothing to say
+    agent.setMode('plan');
+    agent.setMode('auto');
+    agent.setMode('plan');
+    await agent.runTurn('two');
+    expect(lastUser().match(/Plan mode/g)).toEqual(['Plan mode']);
+    expect(lastUser()).toMatch(/Plan mode is ON/);
+    agent.setMode('auto');
+    await agent.runTurn('three');
+    expect(lastUser().match(/Plan mode/g)).toEqual(['Plan mode']);
+    expect(lastUser()).toMatch(/Plan mode is OFF/);
+    await agent.runTurn('four');
+    expect(lastUser()).not.toMatch(/Plan mode/);
+  });
+
   it('plan mode blocks edits until the plan is approved', async () => {
     const { agent, rec } = await setup(
       [

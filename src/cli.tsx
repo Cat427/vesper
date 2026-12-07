@@ -211,7 +211,6 @@ async function main(): Promise<void> {
       }),
   });
   if (resumed) agent.loadMessages(resumed.messages);
-  if (mode === 'plan') agent.note('Plan mode is ON. Do not change anything: explore with read-only tools, then call ExitPlanMode with your plan.');
 
   if (hooks.has('SessionStart')) {
     const h = await hooks.run('SessionStart', { source: resumed ? 'resume' : 'startup' });

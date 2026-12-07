@@ -85,6 +85,8 @@ export class Agent {
   textTools: boolean;
   private system: string | undefined;
   private pendingNotes: string[] = [];
+  /** Whether the model was last told that plan mode is on. */
+  private toldPlan = false;
   readonly ctx: ToolContext;
   private running?: AbortController;
 
@@ -138,12 +140,10 @@ export class Agent {
 
   setMode(mode: PermissionMode): void {
     if (this.permissions.mode === mode) return;
-    const was = this.permissions.mode;
     this.permissions.mode = mode;
-    // The system prompt stays the same (so the server can reuse its cache); the change goes
-    // into the next message instead.
-    if (mode === 'plan') this.note('Plan mode is now ON. Do not change anything: explore with read-only tools, then call ExitPlanMode with your plan.');
-    else if (was === 'plan') this.note(`Plan mode is now OFF (mode: ${MODE_LABELS[mode]}). You may make changes.`);
+    // The system prompt stays the same (so the server can reuse its cache). The model hears
+    // about the change with the next message, and only about where the mode ended up:
+    // cycling through modes with Shift+Tab must not pile up contradicting notes.
     this.o.events.onModeChange?.(mode);
   }
 
@@ -252,6 +252,15 @@ export class Agent {
       if (h.context) text += `\n\n<hook-context>\n${h.context}\n</hook-context>`;
     }
     text = this.expandMentions(text);
+    const plan = this.permissions.mode === 'plan';
+    if (plan !== this.toldPlan) {
+      this.pendingNotes.push(
+        plan
+          ? 'Plan mode is ON. Do not change anything: explore with read-only tools, then call ExitPlanMode with your plan.'
+          : `Plan mode is OFF (mode: ${MODE_LABELS[this.permissions.mode]}). You may make changes.`,
+      );
+      this.toldPlan = plan;
+    }
     if (this.pendingNotes.length) {
       text += `\n\n<system-note>\n${this.pendingNotes.join('\n')}\n</system-note>`;
       this.pendingNotes = [];
@@ -455,6 +464,7 @@ export class Agent {
           const a = await ev.approvePlan!(plan);
           if (a === 'reject') return false;
           this.permissions.mode = a;
+          this.toldPlan = false; // the tool result tells the model
           ev.onModeChange?.(a);
           return true;
         }
