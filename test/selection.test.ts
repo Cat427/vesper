@@ -1,7 +1,7 @@
 import chalk from 'chalk';
 import stripAnsi from 'strip-ansi';
 import { describe, expect, it } from 'vitest';
-import { highlight, parseMouse, selectedText, wordAt } from '../src/ui/selection.js';
+import { highlight, parseMouse, selectedText, tidyCopied, wordAt } from '../src/ui/selection.js';
 
 chalk.level = 3;
 
@@ -39,5 +39,17 @@ describe('selection', () => {
     const l = 'see src/ui/App.tsx now';
     expect(wordAt(l, 8)).toEqual([4, 17]);
     expect(wordAt(l, 3)).toEqual([3, 3]); // a space
+  });
+
+  it('leaves box borders out of copied text', () => {
+    expect(
+      tidyCopied([
+        '╭──────────────╮',
+        '│ Run this?     │',
+        'rm -rf build      │',
+        '│ ⚠ Deletes files │',
+        '╰──────────────╯',
+      ]),
+    ).toBe('Run this?\nrm -rf build\n⚠ Deletes files');
   });
 });

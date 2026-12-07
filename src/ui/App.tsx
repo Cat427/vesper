@@ -35,6 +35,7 @@ import type { Activity, BuddyEvent } from './Buddy.js';
 import { BUDDY_MIN_WIDTH, SLEEP_AFTER_MS } from './Buddy.js';
 import type { MouseEvent, Pos, Selection } from './selection.js';
 import { copyToClipboard, isEmpty, selectedText, wordAt } from './selection.js';
+import { ScreenHighlight, currentFrame, onFrame } from './screen.js';
 import type { ViewGeometry } from './Transcript.js';
 import { LineCache, Viewport, setMouse, useMouse } from './Transcript.js';
 import { SPINNER_FRAMES, TIPS, VERBS, theme } from './theme.js';
@@ -118,6 +119,7 @@ export function App(props: AppProps): React.ReactElement {
   const react = useCallback((kind: BuddyEvent) => setBuddyEvent({ kind, at: Date.now() }), []);
 
   const pending = useRef('');
+  const askedWhy = useRef<{ label: string; why: string } | undefined>(undefined);
   const firstBlock = useRef(true);
   const reasoning = useRef('');
   const reasoningStart = useRef<number | undefined>(undefined);
@@ -207,7 +209,11 @@ export function App(props: AppProps): React.ReactElement {
       setTools((ts) => ts.filter((t) => t.id !== call.id));
       const status = r.denied ? 'denied' : r.isError ? 'error' : 'ok';
       const display = call.name === 'TodoWrite' ? undefined : r.display;
-      add({ kind: 'tool', id: itemId(), label: call.label, status, summary: r.summary ?? (r.isError ? r.output.split('\n')[0].slice(0, 200) : undefined), display });
+      // Keep the reason Vesper asked (e.g. "Deletes files") with the command, so it can be read and copied later.
+      const asked = askedWhy.current;
+      askedWhy.current = undefined;
+      const warning = asked && asked.label === call.label ? asked.why : undefined;
+      add({ kind: 'tool', id: itemId(), label: call.label, status, summary: r.summary ?? (r.isError ? r.output.split('\n')[0].slice(0, 200) : undefined), display, warning });
     };
     ev.onNotice = notice;
     ev.onUsage = (n) => setContextTokens(n);
@@ -218,6 +224,8 @@ export function App(props: AppProps): React.ReactElement {
       new Promise((resolve) => {
         finishThinking();
         flushText();
+        const why = req.warning ?? req.reason;
+        askedWhy.current = why ? { label: req.label, why } : undefined;
         setPermission({ req, resolve });
       });
     ev.approvePlan = (planText) =>
@@ -526,8 +534,9 @@ export function App(props: AppProps): React.ReactElement {
       const now = Date.now();
       switch (key) {
         case 'escape':
-          if (selectionRef.current) {
+          if (selectionRef.current || screenSelRef.current) {
             setSelection(undefined);
+            setScreenSel(undefined);
             return;
           }
           // Esc closes a /btw answer first, without stopping the main task.
@@ -633,6 +642,29 @@ export function App(props: AppProps): React.ReactElement {
   const geometry = useRef<ViewGeometry | undefined>(undefined);
   // Where the current drag started; a ref because press and release can arrive in one chunk.
   const dragAnchor = useRef<Pos | undefined>(undefined);
+  // Below the conversation (prompts, warnings, status) selection works on screen rows instead:
+  // `line` counts from the bottom of Ink's last frame, and the highlight is painted over it.
+  const [screenSel, setScreenSel] = useState<Selection>();
+  const screenSelRef = useRef<Selection | undefined>(undefined);
+  screenSelRef.current = screenSel;
+  const screenAnchor = useRef<Pos | undefined>(undefined);
+  const screenHighlight = useMemo(() => new ScreenHighlight(), []);
+  useEffect(() => {
+    if (!props.fullscreen) return;
+    const paint = () => {
+      const f = currentFrame();
+      if (f) screenHighlight.paint(f, screenSelRef.current);
+    };
+    paint();
+    return onFrame(paint);
+  }, [props.fullscreen, screenHighlight, screenSel]);
+  /** Rows above this belong to the conversation area. */
+  const bottomStart = viewport.height;
+  const screenPos = (e: MouseEvent, frame: string[]): Pos => {
+    const row = Math.max(bottomStart, Math.min(frame.length - 1, e.y - 1));
+    const col = e.y - 1 < bottomStart ? 0 : e.y - 1 >= frame.length ? width : Math.max(0, Math.min(width - 1, e.x - 1));
+    return { line: frame.length - 1 - row, col };
+  };
   const lastClick = useRef<{ at: number; pos: Pos } | undefined>(undefined);
   const posAt = (e: MouseEvent, clamp: boolean): Pos | undefined => {
     const g = geometry.current;
@@ -647,10 +679,9 @@ export function App(props: AppProps): React.ReactElement {
     }
     return { line: g.lines.length - 1 - (g.top + row), col };
   };
-  const copySelection = (sel: Selection) => {
-    const g = geometry.current;
-    if (!g) return;
-    const text = selectedText(g.lines, sel);
+  const copySelection = (sel: Selection, lines = geometry.current?.lines) => {
+    if (!lines) return;
+    const text = selectedText(lines, sel);
     if (!text.trim()) return;
     copyToClipboard(text);
     flashHint(`Copied ${text.length} ${text.length === 1 ? 'character' : 'characters'}`);
@@ -658,7 +689,38 @@ export function App(props: AppProps): React.ReactElement {
   useMouse(props.fullscreen && !suspended, (e) => {
     if (e.kind === 'wheel') return scrollBy(e.delta * 3);
     if (e.button !== 0) return;
+    const frame = currentFrame();
+    if (e.kind === 'press' && frame && e.y - 1 >= bottomStart) {
+      // Below the conversation.
+      setSelection(undefined);
+      dragAnchor.current = undefined;
+      const pos = screenPos(e, frame);
+      const now = Date.now();
+      const prev = lastClick.current;
+      lastClick.current = { at: now, pos: { ...pos, line: -1 - pos.line } };
+      if (prev && now - prev.at < 400 && prev.pos.line === -1 - pos.line && prev.pos.col === pos.col) {
+        const [a, b] = wordAt(frame[frame.length - 1 - pos.line] ?? '', pos.col);
+        const word = { anchor: { line: pos.line, col: a }, focus: { line: pos.line, col: b } };
+        screenAnchor.current = undefined;
+        setScreenSel(word);
+        copySelection(word, frame);
+        return;
+      }
+      screenAnchor.current = pos;
+      setScreenSel({ anchor: pos, focus: pos });
+      return;
+    }
+    if (screenAnchor.current && frame && (e.kind === 'drag' || e.kind === 'release')) {
+      const sel = { anchor: screenAnchor.current, focus: screenPos(e, frame) };
+      if (e.kind === 'drag') return setScreenSel(sel);
+      screenAnchor.current = undefined;
+      if (isEmpty(sel)) return setScreenSel(undefined);
+      setScreenSel(sel);
+      copySelection(sel, frame);
+      return;
+    }
     if (e.kind === 'press') {
+      setScreenSel(undefined);
       const pos = posAt(e, false);
       if (!pos) return setSelection(undefined);
       const now = Date.now();

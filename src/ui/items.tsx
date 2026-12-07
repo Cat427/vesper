@@ -10,7 +10,7 @@ export type Item =
   | { kind: 'user'; id: string; text: string }
   | { kind: 'assistant'; id: string; text: string; first: boolean }
   | { kind: 'thinking'; id: string; text: string; ms: number; show: boolean }
-  | { kind: 'tool'; id: string; label: string; status: 'ok' | 'error' | 'denied'; summary?: string; display?: ToolDisplay }
+  | { kind: 'tool'; id: string; label: string; status: 'ok' | 'error' | 'denied'; summary?: string; display?: ToolDisplay; warning?: string }
   | { kind: 'notice'; id: string; level: 'info' | 'warn' | 'error'; text: string }
   | { kind: 'output'; id: string; text: string; markdown?: boolean }
   | { kind: 'bash'; id: string; command: string; output: string; code: number | null };
@@ -161,6 +161,14 @@ function ToolLine({ item, width }: { item: Extract<Item, { kind: 'tool' }>; widt
           </Text>
         </Box>
       </Box>
+      {item.warning ? (
+        <Box flexDirection="row">
+          <Text color={theme.warning}>{'  ⚠  '}</Text>
+          <Box flexShrink={1}>
+            <Text color={theme.warning}>{item.warning}</Text>
+          </Box>
+        </Box>
+      ) : null}
       {item.summary ? (
         <Box flexDirection="row">
           <Text color={theme.dim}>{'  ⎿  '}</Text>

@@ -22,6 +22,7 @@ import type { Item } from './ui/items.js';
 import { itemId } from './ui/items.js';
 import type { TrustChoice } from './ui/Startup.js';
 import { ResumePicker, TrustDialog } from './ui/Startup.js';
+import { notifyFrame } from './ui/screen.js';
 import { loadHistory, transcriptToItems } from './ui/support.js';
 import { pickTagline } from './ui/taglines.js';
 import { VERSION } from './version.js';
@@ -263,7 +264,7 @@ async function main(): Promise<void> {
         exiting = true;
       }}
     />,
-    { exitOnCtrlC: false, kittyKeyboard: { mode: 'auto' }, alternateScreen: fullscreen },
+    { exitOnCtrlC: false, kittyKeyboard: { mode: 'auto' }, alternateScreen: fullscreen, onRender: notifyFrame },
   );
   await instance.waitUntilExit();
   if (exiting && agent.messages.length) {

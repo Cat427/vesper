@@ -79,6 +79,18 @@ export function selectedText(lines: string[], s: Selection): string {
     const [from, to] = selectedRange(s, fb)!;
     out.push(sliceAnsi(line, from, to === Infinity ? stringWidth(line) : to).trimEnd());
   }
+  return tidyCopied(out);
+}
+
+/** Drop box borders from copied rows: the frame lines of boxes, and │ at either edge. */
+export function tidyCopied(rows: string[]): string {
+  const out: string[] = [];
+  for (const row of rows) {
+    if (row.trim() && /^[\s╭╮╰╯─│]*$/.test(row) && /[╭╮╰╯─]/.test(row)) continue;
+    out.push(row.replace(/^\s*│ ?/, '').replace(/\s*│\s*$/, '').trimEnd());
+  }
+  while (out.length && !out[0].trim()) out.shift();
+  while (out.length && !out[out.length - 1].trim()) out.pop();
   return out.join('\n');
 }
 
