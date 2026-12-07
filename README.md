@@ -105,7 +105,7 @@ Agents need a model that is good at **tool calling**. Recent coding-tuned models
 | Ctrl+T | show or hide the todo list |
 | ↑ / ↓ | previous messages |
 | mouse wheel, PgUp / PgDn | scroll the conversation |
-| Shift + drag | select text to copy |
+| Drag / double-click | select and copy text (full-screen mode) |
 | Ctrl+C twice | quit |
 
 Type `/help` for every command.

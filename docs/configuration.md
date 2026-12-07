@@ -42,7 +42,7 @@ Edit the user file by hand, or use `vesper config set <key> <value>` (dots reach
 | `thinking` | `medium` | `off`, `low`, `medium`, `high` or `max`. |
 | `thinkingParam` | `both` | How thinking levels are sent: `reasoning_effort`, `chat_template_kwargs` (`enable_thinking`, for llama.cpp/vLLM Qwen templates), `both`, or `none`. |
 | `showThinking` | `true` | Show the model's thinking in the transcript (Ctrl+O toggles). |
-| `fullscreen` | `true` | Take over the whole terminal like a full-screen app: the conversation scrolls inside (mouse wheel, PgUp/PgDn), the input bar stays at the bottom, and your terminal comes back as it was when you quit. Hold Shift to select text with the mouse. `false` (or `vesper --inline`) draws in the normal terminal instead. |
+| `fullscreen` | `true` | Take over the whole terminal like a full-screen app: the conversation scrolls inside (mouse wheel, PgUp/PgDn), the input bar stays at the bottom, and your terminal comes back as it was when you quit. Drag with the mouse to select and copy text (double-click copies a word). `false` (or `vesper --inline`) draws in the normal terminal instead. |
 | `buddy` | `true` | The little star that sits on the input box and reacts to what Vesper is doing. `false` hides it. |
 | `clearOnStart` | `true` | Inline mode only: start on a blank screen. What was on screen moves up into the scrollback, so nothing is lost. Only read from `~/.vesper/settings.json`. |
 | `toolCallFormat` | `auto` | `native` (OpenAI tool calls), `text` (`<tool_call>` tags in the prompt) or `auto` (native, falling back to text if the server rejects tools). |

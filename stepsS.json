@@ -1,0 +1,4 @@
+[["wait",2],["type","hey"],["key","ENTER"],["until","All done",20],["wait",3.5],["snap","before"],
+ ["raw","\u001b[<0;3;12M"],["raw","\u001b[<32;20;12M"],["raw","\u001b[<32;12;13M"],["wait",0.3],["snapsel","dragging"],
+ ["raw","\u001b[<0;12;13m"],["wait",0.4],["snapsel","released"],["snap","hint"],
+ ["type","x"],["wait",0.3],["snap","typing after mouse (no garbage)"]]

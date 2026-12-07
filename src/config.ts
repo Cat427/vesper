@@ -209,7 +209,7 @@ function trustPath(): string {
 /** A folder is trusted if it or one of its parents was trusted. */
 export function isTrusted(cwd: string): boolean {
   const data = readJsonSafe<TrustFile>(trustPath());
-  const dirs = data?.trusted ?? [];
+  const dirs = Array.isArray(data?.trusted) ? data.trusted : [];
   const target = path.resolve(cwd);
   // Trusting your home folder or / covers only that folder, not every project inside it.
   const broad = (d: string) => d === os.homedir() || d === path.parse(d).root;
@@ -217,7 +217,8 @@ export function isTrusted(cwd: string): boolean {
 }
 
 export function trustFolder(cwd: string): void {
-  const data = readJsonSafe<TrustFile>(trustPath()) ?? { trusted: [] };
+  const read = readJsonSafe<TrustFile>(trustPath());
+  const data: TrustFile = { ...read, trusted: Array.isArray(read?.trusted) ? read.trusted : [] };
   const dir = path.resolve(cwd);
   if (!data.trusted.includes(dir)) data.trusted.push(dir);
   writeJson(trustPath(), data);

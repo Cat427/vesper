@@ -7,6 +7,8 @@ import { Box, Text, renderToString, useStdin } from 'ink';
 import React, { useEffect, useRef, useState } from 'react';
 import type { Item } from './items.js';
 import { ItemView } from './items.js';
+import type { MouseEvent, Selection } from './selection.js';
+import { highlight, parseMouse, selectedRange } from './selection.js';
 import { theme } from './theme.js';
 
 export class LineCache {
@@ -77,7 +79,16 @@ export function tailLines(items: Item[], cache: LineCache, width: number, need: 
   return { lines: chunks.flat(), reachedTop: i < 0 };
 }
 
-export function Viewport({ items, cache, width, height, offset, onClamp }: { items: Item[]; cache: LineCache; width: number; height: number; offset: number; onClamp(max: number): void }) {
+/** What the viewport shows, so mouse positions can be turned into transcript lines. */
+export interface ViewGeometry {
+  lines: string[];
+  /** Index (in lines) of the first row on screen. */
+  top: number;
+  /** Rows of transcript on screen. */
+  rows: number;
+}
+
+export function Viewport({ items, cache, width, height, offset, onClamp, selection, geometry }: { items: Item[]; cache: LineCache; width: number; height: number; offset: number; onClamp(max: number): void; selection?: Selection; geometry?: React.RefObject<ViewGeometry | undefined> }) {
   const [, setVersion] = useState(0);
   const need = height + offset + 1;
   useEffect(() => {
@@ -98,7 +109,15 @@ export function Viewport({ items, cache, width, height, offset, onClamp }: { ite
   const showBar = off > 0;
   const rows = showBar ? height - 1 : height;
   const end = lines.length - off;
-  const visible = lines.slice(Math.max(0, end - rows), Math.max(0, end));
+  const top = Math.max(0, end - rows);
+  let visible = lines.slice(top, Math.max(0, end));
+  if (geometry) geometry.current = { lines, top, rows: visible.length };
+  if (selection) {
+    visible = visible.map((l, i) => {
+      const r = selectedRange(selection, lines.length - 1 - (top + i));
+      return r ? highlight(l, r[0], Math.min(r[1], width)) : l;
+    });
+  }
   return (
     <Box flexDirection="column" height={height} width={width} overflow="hidden">
       <Box height={rows} flexDirection="column" overflow="hidden">
@@ -121,8 +140,9 @@ function useClamp(needed: boolean, max: number, onClamp: (max: number) => void) 
 
 // ---------------------------------------------------------------- mouse wheel
 
-const MOUSE_ON = '\x1b[?1000h\x1b[?1006h';
-const MOUSE_OFF = '\x1b[?1000l\x1b[?1006l';
+// 1000: clicks and wheel, 1002: movement while a button is held (dragging), 1006: SGR format.
+const MOUSE_ON = '\x1b[?1000h\x1b[?1002h\x1b[?1006h';
+const MOUSE_OFF = '\x1b[?1002l\x1b[?1000l\x1b[?1006l';
 
 let mouseEnabled = false;
 export function setMouse(on: boolean): void {
@@ -133,33 +153,20 @@ export function setMouse(on: boolean): void {
 // Never leave the terminal reporting mouse clicks after Vesper exits or crashes.
 process.on('exit', () => setMouse(false));
 
-/** SGR mouse reports: ESC [ < button ; col ; row M. Buttons 64/65 are wheel up/down. */
-export function wheelDelta(data: string): number {
-  let delta = 0;
-  // eslint-disable-next-line no-control-regex
-  for (const m of data.matchAll(/\x1b\[<(\d+);\d+;\d+M/g)) {
-    const button = Number(m[1]) & ~(4 | 8 | 16); // ignore shift/alt/ctrl
-    if (button === 64) delta += 1;
-    else if (button === 65) delta -= 1;
-  }
-  return delta;
-}
-
 /**
- * Listen for the mouse wheel. Ink reads stdin with 'readable'; a 'data' listener receives the
+ * Listen for the mouse. Ink reads stdin with 'readable'; a 'data' listener receives the
  * same chunks without taking them away from Ink. Ink itself drops mouse reports, so they are
  * never typed into the prompt.
  */
-export function useMouseWheel(active: boolean, onWheel: (delta: number) => void): void {
+export function useMouse(active: boolean, onMouse: (e: MouseEvent) => void): void {
   const { stdin } = useStdin();
-  const handler = useRef(onWheel);
-  handler.current = onWheel;
+  const handler = useRef(onMouse);
+  handler.current = onMouse;
   useEffect(() => {
     if (!active || !stdin) return;
     setMouse(true);
     const onData = (chunk: Buffer | string) => {
-      const d = wheelDelta(chunk.toString());
-      if (d) handler.current(d);
+      for (const e of parseMouse(chunk.toString())) handler.current(e);
     };
     stdin.on('data', onData);
     return () => {

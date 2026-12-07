@@ -85,7 +85,7 @@ export const TIPS = [
   'vesper -p "question" answers once and exits.',
   'Plugins can add commands, skills, hooks and tools: /plugin.',
   '/model switches models.',
-  'Shift+drag selects text.',
+  'Drag to select and copy text. Double-click copies a word.',
   'Scroll with the wheel or PgUp/PgDn.',
   'vesper --inline skips full screen.',
   'Leave the star alone and it naps.',

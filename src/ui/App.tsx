@@ -33,7 +33,10 @@ import { FileIndex, appendHistory, transcriptToItems } from './support.js';
 import { pickTagline } from './taglines.js';
 import type { Activity, BuddyEvent } from './Buddy.js';
 import { BUDDY_MIN_WIDTH, SLEEP_AFTER_MS } from './Buddy.js';
-import { LineCache, Viewport, setMouse, useMouseWheel } from './Transcript.js';
+import type { MouseEvent, Pos, Selection } from './selection.js';
+import { copyToClipboard, isEmpty, selectedText, wordAt } from './selection.js';
+import type { ViewGeometry } from './Transcript.js';
+import { LineCache, Viewport, setMouse, useMouse } from './Transcript.js';
 import { SPINNER_FRAMES, TIPS, VERBS, theme } from './theme.js';
 
 export interface AppProps {
@@ -523,6 +526,10 @@ export function App(props: AppProps): React.ReactElement {
       const now = Date.now();
       switch (key) {
         case 'escape':
+          if (selectionRef.current) {
+            setSelection(undefined);
+            return;
+          }
           // Esc closes a /btw answer first, without stopping the main task.
           if (btwOpen.current) {
             closeBtw();
@@ -619,7 +626,77 @@ export function App(props: AppProps): React.ReactElement {
   // ------------------------------------------------------------ scrolling (full-screen)
 
   const scrollBy = useCallback((delta: number) => setOffset((o) => Math.max(0, o + delta)), []);
-  useMouseWheel(props.fullscreen && !suspended, (d) => scrollBy(d * 3));
+  // Selecting text with the mouse: drag to select, double-click for a word. Copied on release.
+  const [selection, setSelection] = useState<Selection>();
+  const selectionRef = useRef<Selection | undefined>(undefined);
+  selectionRef.current = selection;
+  const geometry = useRef<ViewGeometry | undefined>(undefined);
+  // Where the current drag started; a ref because press and release can arrive in one chunk.
+  const dragAnchor = useRef<Pos | undefined>(undefined);
+  const lastClick = useRef<{ at: number; pos: Pos } | undefined>(undefined);
+  const posAt = (e: MouseEvent, clamp: boolean): Pos | undefined => {
+    const g = geometry.current;
+    if (!g || !g.rows) return undefined;
+    let row = e.y - 1;
+    let col = Math.max(0, Math.min(width - 1, e.x - 1));
+    if (row < 0 || row >= g.rows) {
+      if (!clamp) return undefined;
+      // Dragged past the edge: select to the start of the top row or the end of the bottom row.
+      col = row < 0 ? 0 : width;
+      row = row < 0 ? 0 : g.rows - 1;
+    }
+    return { line: g.lines.length - 1 - (g.top + row), col };
+  };
+  const copySelection = (sel: Selection) => {
+    const g = geometry.current;
+    if (!g) return;
+    const text = selectedText(g.lines, sel);
+    if (!text.trim()) return;
+    copyToClipboard(text);
+    flashHint(`Copied ${text.length} ${text.length === 1 ? 'character' : 'characters'}`);
+  };
+  useMouse(props.fullscreen && !suspended, (e) => {
+    if (e.kind === 'wheel') return scrollBy(e.delta * 3);
+    if (e.button !== 0) return;
+    if (e.kind === 'press') {
+      const pos = posAt(e, false);
+      if (!pos) return setSelection(undefined);
+      const now = Date.now();
+      const prev = lastClick.current;
+      lastClick.current = { at: now, pos };
+      if (prev && now - prev.at < 400 && prev.pos.line === pos.line && prev.pos.col === pos.col) {
+        const g = geometry.current!;
+        const [a, b] = wordAt(g.lines[g.lines.length - 1 - pos.line] ?? '', pos.col);
+        const word = { anchor: { line: pos.line, col: a }, focus: { line: pos.line, col: b } };
+        dragAnchor.current = undefined;
+        setSelection(word);
+        copySelection(word);
+        return;
+      }
+      dragAnchor.current = pos;
+      setSelection({ anchor: pos, focus: pos });
+      return;
+    }
+    const anchor = dragAnchor.current;
+    if (!anchor) return;
+    if (e.kind === 'drag') {
+      // Dragging past the top or bottom scrolls.
+      const g = geometry.current;
+      if (g && e.y <= 1) scrollBy(1);
+      else if (g && e.y > g.rows) scrollBy(-1);
+      const pos = posAt(e, true);
+      if (pos) setSelection({ anchor, focus: pos });
+      return;
+    }
+    if (e.kind === 'release') {
+      dragAnchor.current = undefined;
+      const pos = posAt(e, true);
+      const sel = { anchor, focus: pos ?? anchor };
+      if (isEmpty(sel)) return setSelection(undefined);
+      setSelection(sel);
+      copySelection(sel);
+    }
+  });
   useInput(
     (_input, key) => {
       const page = Math.max(1, viewport.height - 2);
@@ -802,7 +879,7 @@ export function App(props: AppProps): React.ReactElement {
     return (
       <Box flexDirection="column" height={rows} width={width}>
         <Box ref={viewportRef} flexGrow={1} flexShrink={1} overflow="hidden" flexDirection="column">
-          <Viewport items={items} cache={lineCache} width={width} height={viewport.height} offset={offset} onClamp={(m) => setOffset(m)} />
+          <Viewport items={items} cache={lineCache} width={width} height={viewport.height} offset={offset} onClamp={(m) => setOffset(m)} selection={selection} geometry={geometry} />
         </Box>
         <Box flexShrink={0} flexDirection="column">
           {bottom}

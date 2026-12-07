@@ -1,16 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Item } from '../src/ui/items.js';
-import { LineCache, tailLines, wheelDelta } from '../src/ui/Transcript.js';
-
-describe('mouse wheel parsing', () => {
-  it('reads SGR wheel reports and ignores clicks', () => {
-    expect(wheelDelta('\x1b[<64;10;5M')).toBe(1);
-    expect(wheelDelta('\x1b[<65;10;5M\x1b[<65;10;5M')).toBe(-2);
-    expect(wheelDelta('\x1b[<68;10;5M')).toBe(1); // with shift held
-    expect(wheelDelta('\x1b[<0;10;5M\x1b[<0;10;5m')).toBe(0); // a click
-    expect(wheelDelta('hello')).toBe(0);
-  });
-});
+import { LineCache, tailLines } from '../src/ui/Transcript.js';
 
 describe('transcript lines', () => {
   const items: Item[] = Array.from({ length: 30 }, (_, i) => ({ kind: 'user', id: `u${i}`, text: `message ${i}` }));
