@@ -412,6 +412,7 @@ export class Agent {
     }
 
     // 2. Permission check.
+    this.o.permissions.shellCwd = this.ctx.shellCwd;
     let decision: Decision = hookPermission === 'allow' ? { behavior: 'allow' } : this.o.permissions.check(tool, input);
     if (hookPermission === 'ask' && decision.behavior !== 'deny') decision = { behavior: 'ask', reason: 'A hook asked to confirm' };
     if (decision.behavior === 'classify') {

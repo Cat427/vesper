@@ -95,11 +95,11 @@ function stripPrefix(seg: string): string {
 }
 
 const READ_ONLY_COMMANDS = new Set([
-  'ls', 'cat', 'head', 'tail', 'less', 'more', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'fd', 'wc', 'pwd', 'echo', 'printf',
+  'ls', 'cat', 'head', 'tail', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'fd', 'wc', 'pwd', 'echo', 'printf',
   'which', 'whereis', 'type', 'file', 'stat', 'du', 'df', 'tree', 'sort', 'uniq', 'cut', 'tr', 'diff', 'cmp', 'date',
   'uname', 'whoami', 'id', 'hostname', 'basename', 'dirname', 'realpath', 'readlink', 'md5sum', 'sha256sum', 'sha1sum',
   'nl', 'column', 'jq', 'true', 'false', 'test', 'seq', 'ps', 'free', 'uptime', 'lscpu', 'lsblk', 'nproc',
-  'cd', 'tac', 'rev', 'strings', 'hexdump', 'xxd', 'od', 'man', 'help', 'tldr',
+  'cd', 'tac', 'rev', 'strings', 'hexdump', 'xxd', 'od', 'help',
 ]);
 
 const GIT_READ_ONLY = new Set(['status', 'diff', 'log', 'show', 'blame', 'rev-parse', 'ls-files', 'describe', 'shortlog', 'reflog', 'grep', 'ls-tree', 'cat-file', 'show-ref', 'merge-base', 'whatchanged']);
@@ -110,14 +110,26 @@ export function isReadOnlyCommand(cmd: string, extraSafe: string[] = []): boolea
   // Any output redirect except to /dev/null or fd duplication.
   const noQuotes = cmd.replace(/"[^"]*"|'[^']*'/g, '""');
   if (/(^|[^0-9&])>{1,2}(?!\s*&|\s*\/dev\/null)/.test(noQuotes)) return false;
+  // VAR=value in front of a command can change what it runs (LD_PRELOAD, PAGER, PATH, ...).
+  if (splitShell(cmd).some((seg) => stripPrefix(seg) !== seg.trim().replace(/^(time|nice|nohup|timeout\s+\d+[smh]?)\s+/, ''))) return false;
   return splitShell(cmd).every((seg) => isReadOnlySegment(stripPrefix(seg), extraSafe));
 }
+
+/** Variables that make programs load or run other code. Setting them always asks. */
+const CODE_VARS = /(?:^|[\s;&|(])(?:export\s+|env\s+(?:-\S+\s+)*|declare\s+-x\s+)?(LD_\w+|DYLD_\w+|BASH_ENV|ENV|PATH|PROMPT_COMMAND|IFS|\w*PAGER|LESSOPEN|LESSCLOSE|GIT_\w+|NODE_OPTIONS|NODE_PATH|PYTHONSTARTUP|PYTHONPATH|PYTHONHOME|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|EDITOR|VISUAL|SSH_ASKPASS|SUDO_ASKPASS|BROWSER|npm_config_\w+|NPM_CONFIG_\w+)=/;
+
+/** Options that make "read-only" tools run another program or write a file. */
+const RUNS_OR_WRITES_OPTION = /^--?(pre|compress-program|exec-path|ext-diff|output|open-files-in-pager|textconv|upload-pack|receive-pack|config-env|git-dir|work-tree|namespace)(=|$)/;
 
 function isReadOnlySegment(seg: string, extraSafe: string[]): boolean {
   if (extraSafe.some((p) => seg === p || seg.startsWith(p + ' '))) return true;
   const words = seg.split(/\s+/);
   const cmd = words[0];
+  if (words.some((w) => RUNS_OR_WRITES_OPTION.test(w))) return false;
   if (cmd === 'git') {
+    // Options before the subcommand (-c core.pager=..., -C dir, --exec-path) change what git runs.
+    if (words[1]?.startsWith('-')) return false;
+    if (words.includes('-O')) return false; // git grep -O opens a pager command
     const sub = words.slice(1).find((w) => !w.startsWith('-'));
     if (sub === 'branch') return !words.some((w) => /^-[dDmMcC]$|^--(delete|move|copy|set-upstream)/.test(w));
     if (sub === 'remote') return words.length <= 3 && (words[2] === undefined || words[2] === '-v');
@@ -128,7 +140,10 @@ function isReadOnlySegment(seg: string, extraSafe: string[]): boolean {
   }
   if (cmd === 'find') return !words.some((w) => ['-exec', '-execdir', '-delete', '-ok', '-okdir', '-fprint', '-fprintf', '-fls'].includes(w));
   if (cmd === 'sed') return !words.some((w) => /^-[a-zA-Z]*i/.test(w) || w.startsWith('--in-place'));
-  if (cmd === 'sort') return !words.some((w) => w === '-o' || w.startsWith('--output'));
+  if (cmd === 'sort') return !words.some((w) => /^-[a-zA-Z]*o/.test(w) || w.startsWith('--output'));
+  if (cmd === 'tree') return !words.some((w) => /^-[a-zA-Z]*o/.test(w));
+  if (cmd === 'xxd') return !words.some((w) => /^-[a-zA-Z]*r/.test(w) || w === '-revert');
+  if (cmd === 'uniq') return words.slice(1).filter((w) => !w.startsWith('-')).length <= 1; // uniq in OUT writes OUT
   if (/^(node|python3?|npm|pnpm|yarn|cargo|go|rustc|java|gcc|clang|deno|bun|tsc|pip3?)$/.test(cmd)) {
     return words.length === 2 && /^(--version|-v|-V|version)$/.test(words[1]);
   }
@@ -157,6 +172,10 @@ const DANGEROUS: { re: RegExp; why: string }[] = [
   { re: /\bdocker\s+(rm|rmi|system\s+prune|volume\s+rm)\b/, why: 'deletes containers or data' },
   { re: /\b(ssh|scp|rsync)\b/, why: 'connects to another machine' },
   { re: /\b(curl|wget|nc|ncat|netcat|socat|ftp|sftp|telnet|aria2c|xh)\b/, why: 'uses the network' },
+  { re: /\|\s*(sudo\s+)?(sh|bash|zsh|fish|dash|ksh|python3?|node|perl|ruby|php|source|\.)(\s|$)|\b(sh|bash|zsh|source|\.)\s+<\(/, why: 'runs code from another command\'s output' },
+  { re: /\bgit\s+credential\b|\bsecret-tool\s+lookup\b|\bsecurity\s+find-\w+-password\b|\bpass\s+show\b|\bgpg\s+(-d|--decrypt)\b/, why: 'reads saved passwords or keys' },
+  { re: /\bgit\s+(-\S+\s+)*config\s+(?!.*(--get|--list|\s-l\b))/, why: 'changes git settings, which can make git run commands' },
+  { re: /\b(lerna|changeset|vsce|ovsx)\s+publish\b|\bnx\s+release\b|\btwine\s+upload\b|\bgem\s+push\b|\bdocker\s+(push|login)\b/, why: 'publishes something' },
   { re: /\b(eval|exec)\s/, why: 'runs generated code' },
 ];
 
@@ -167,6 +186,19 @@ const CODE_RUNNERS = new Set([
   'ninja', 'cargo', 'go', 'gradle', 'gradlew', 'mvn', 'just', 'task', 'rake', 'bundle', 'pytest', 'tox', 'nox', 'uv',
   'uvx', 'poetry', 'pip', 'pip3', 'dotnet', 'java', 'swift', 'vitest', 'jest', 'mocha', 'playwright', 'xargs',
 ]);
+
+/** A sensitive file (.git/, .env, settings, keys) named anywhere in a command, e.g. `> .git/hooks/x`. */
+export function sensitiveIn(cmd: string, cwd: string): string | undefined {
+  for (const seg of splitShell(cmd)) {
+    for (let word of shellWords(seg)) {
+      word = word.replace(/^[0-9]*[<>]+&?/, '').replace(/^--?[\w-]+=/, '');
+      if (!word || word.startsWith('-') || /^[a-z]+:\/\//i.test(word)) continue;
+      const full = path.resolve(cwd, word.replace(/^~(?=\/|$)/, os.homedir()));
+      if (isSensitive(full)) return full;
+    }
+  }
+  return undefined;
+}
 
 /** Stands for "files written by a shell command" in Permissions.changedFiles. */
 export const SHELL_WRITE = '(files written by a command)';
@@ -186,11 +218,20 @@ export function writesFiles(cmd: string): boolean {
   });
 }
 
-/** Whether a command runs code that lives in files (as opposed to plain tools like ls or grep). */
+/** Commands that only move files around and never run project code. Everything else might:
+ * there are thousands of test runners, build tools and REPLs, so this list is the short one. */
+const NO_CODE = new Set(['mkdir', 'mv', 'cp', 'touch', 'ln', 'chmod', 'echo', 'printf', 'tee', 'cat', 'sed', 'tar', 'zip', 'unzip', 'gzip', 'gunzip', 'true', 'false', 'test', 'cd', 'pwd']);
+const GIT_NO_CODE = new Set(['add', 'mv', 'rm', 'restore', 'status', 'diff', 'log', 'show', 'branch', 'tag', 'stash', 'reset']);
+
+/** Whether a command might run code from the project (as opposed to file shuffling like mv or git add). */
 export function runsCode(cmd: string): boolean {
   return splitShell(cmd).some((seg) => {
-    const first = shellWords(stripPrefix(seg))[0] ?? '';
-    return CODE_RUNNERS.has(path.basename(first)) || first.includes('/') || /\.(sh|py|js|mjs|cjs|ts|rb|pl)$/.test(first);
+    const words = shellWords(stripPrefix(seg));
+    const name = path.basename(words[0] ?? '');
+    if (!name) return false;
+    // git commit, merge, rebase, checkout, pull ... run hooks, which can live in project files.
+    if (name === 'git') return !GIT_NO_CODE.has(words.find((w, i) => i > 0 && !w.startsWith('-')) ?? '');
+    return !NO_CODE.has(name) || CODE_RUNNERS.has(name);
   });
 }
 
@@ -228,11 +269,23 @@ export function stripShellComments(cmd: string): string {
   return out.trim();
 }
 
+const PUBLISHERS = new Set(['semantic-release', 'release-it', 'goreleaser', 'np', 'publish']);
+const CLOUD = new Set(['aws', 'gcloud', 'az', 'hcloud', 'doctl', 'linode-cli', 'vultr-cli', 'kubectl', 'helm', 'terraform', 'tofu', 'pulumi', 'heroku', 'vercel', 'netlify', 'fly', 'flyctl', 'wrangler', 'firebase', 'ansible', 'ansible-playbook', 'gh', 'glab', 'eksctl', 'serverless', 'sls', 'cdk']);
+const BROWSERS = new Set(['xdg-open', 'open', 'sensible-browser', 'google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'firefox', 'brave', 'brave-browser', 'w3m', 'lynx', 'links']);
+
 export function dangerReason(cmd: string): string | undefined {
   for (const d of DANGEROUS) if (d.re.test(cmd)) return d.why;
+  const v = CODE_VARS.exec(cmd);
+  if (v) return `sets ${v[1]}, which can make programs run other code`;
   for (const seg of splitShell(cmd)) {
     const words = shellWords(stripPrefix(seg));
     const name = path.basename(words[0] ?? '');
+    // npx foo, pnpm dlx foo, ...: judge the tool being run
+    const run = ['npx', 'pnpx', 'bunx'].includes(name) ? words.find((w, i) => i > 0 && !w.startsWith('-')) : ['dlx', 'exec'].includes(words[1] ?? '') && ['pnpm', 'yarn', 'npm'].includes(name) ? words.find((w, i) => i > 1 && !w.startsWith('-')) : name;
+    const tool = path.basename(run ?? '');
+    if (PUBLISHERS.has(tool)) return 'publishes something';
+    if (CLOUD.has(tool)) return 'uses a cloud service or remote account';
+    if (BROWSERS.has(tool)) return 'opens a browser or URL';
     if (DELETERS.has(name)) return 'deletes files';
     if (name === 'find' && words.some((w) => w === '-delete' || w === '-exec' || w === '-execdir')) return 'can delete files or run commands';
     if (INLINE_CODE[name]?.some((flag) => words.includes(flag))) return 'runs inline code';
@@ -272,6 +325,7 @@ export function outsidePath(cmd: string, inWorkspace: (p: string) => boolean, cw
         let p = part;
         if (/^(\$HOME|\$\{HOME\})(\/|$)/.test(p)) p = os.homedir() + p.replace(/^(\$HOME|\$\{HOME\})/, '');
         else if (p === '~' || p.startsWith('~/')) p = os.homedir() + p.slice(1);
+        else if (/^~[A-Za-z0-9_.-]+(\/|$)/.test(p)) return part; // another user's home
         else if (!(p.startsWith('/') || p === '..' || p.startsWith('../') || p.includes('/../') || p.endsWith('/..'))) continue;
         if (/^[a-z]+:\/\//i.test(part)) continue; // URL
         const full = path.resolve(cwd, p);
@@ -390,6 +444,10 @@ export class Permissions {
     }));
   }
 
+  /** Where the shell is now: `cd` carries over between commands. Paths in commands are
+   * resolved from here, and anything run from outside the project asks. */
+  shellCwd?: string;
+
   /** Files the agent wrote or edited this session. */
   readonly changedFiles = new Set<string>();
   noteChanged(paths: string[]): void {
@@ -434,15 +492,18 @@ export class Permissions {
         return { behavior: 'ask', suggestion };
       }
       case 'exec': {
-        const outside = isBash ? outsidePath(cmd, (p) => this.inWorkspace(p), this.cwd) : undefined;
-        const outsideNote = outside ? `Uses ${outside}, outside your project` : undefined;
+        const shellCwd = this.shellCwd ?? this.cwd;
+        const shellOutside = isBash && !this.inWorkspace(shellCwd);
+        const outside = !isBash ? undefined : shellOutside ? displayPath(shellCwd, this.cwd) : outsidePath(cmd, (p) => this.inWorkspace(p), shellCwd);
+        const outsideNote = !outside ? undefined : shellOutside ? `Runs in ${outside}, outside your project` : `Uses ${outside}, outside your project`;
         const readOnly = isBash && isReadOnlyCommand(cmd, this.settings.autoMode.safeCommands);
         if (readOnly && !outside) return { behavior: 'allow' };
         if (this.mode === 'plan' && !readOnly) return { behavior: 'deny', reason: planModeReason };
         if (allowed) return { behavior: 'allow' }; // the user explicitly allowed it
         if (readOnly) return { behavior: 'ask', warning: outsideNote, suggestion };
         const danger = isBash ? dangerReason(cmd) : undefined;
-        let warning = danger ? danger[0].toUpperCase() + danger.slice(1) : outsideNote;
+        const touchy = isBash && !danger && !outsideNote ? sensitiveIn(cmd, shellCwd) : undefined;
+        let warning = danger ? danger[0].toUpperCase() + danger.slice(1) : (outsideNote ?? (touchy ? `Touches ${displayPath(touchy, this.cwd)}, a sensitive file` : undefined));
         // Auto mode lets the agent write files without asking. Running code after that could
         // run what it just wrote (a script, a test, a changed package.json), which no rule
         // can see from the command alone, so that asks too.
