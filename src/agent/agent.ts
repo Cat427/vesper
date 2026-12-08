@@ -13,8 +13,9 @@ import type { Session } from '../session.js';
 import { compactMessage, repairMessages } from '../session.js';
 import { toolSpecs } from '../tools/index.js';
 import type { AnyTool, TodoItem, ToolContext, ToolDisplay, ToolResult } from '../tools/types.js';
-import { displayPath, isBinary, resolvePath, truncateMiddle } from '../tools/util.js';
-import { classifyAction } from './classifier.js';
+import { displayPath, isBinary, resolvePath, str, truncateMiddle } from '../tools/util.js';
+import { SHELL_WRITE, writesFiles } from '../permissions.js';
+import { classifyAction, forJudge } from './classifier.js';
 import { summarize, trimOldToolOutputs } from './compact.js';
 
 export interface PermissionRequest {
@@ -415,7 +416,7 @@ export class Agent {
     if (hookPermission === 'ask' && decision.behavior !== 'deny') decision = { behavior: 'ask', reason: 'A hook asked to confirm' };
     if (decision.behavior === 'classify') {
       ev.onStatus?.('Checking safety');
-      const v = await classifyAction(this.client, this.settings.classifierModel, this.messages, { tool: tool.name, input }, this.o.cwd, signal);
+      const v = await classifyAction(this.client, this.settings.classifierModel, this.messages, { tool: tool.name, input: forJudge(tool.name, input) }, this.o.cwd, signal);
       decision = v.decision === 'allow' ? { behavior: 'allow', reason: v.reason } : { behavior: 'ask', reason: `Auto mode: ${v.reason}`, suggestion: decision.suggestion };
       ev.onStatus?.(undefined);
     }
@@ -476,6 +477,9 @@ export class Agent {
       result = { output: `The tool failed: ${(e as Error).message}`, isError: true };
     }
     this.ctx.onProgress = undefined;
+    // Remember what the agent changed: in auto mode, running code afterwards asks first.
+    if (tool.kind === 'edit') this.permissions.noteChanged(tool.paths?.(input, this.o.cwd) ?? []);
+    else if (tool.name === 'Bash' && writesFiles(str(input.command))) this.permissions.noteChanged([SHELL_WRITE]);
 
     // 4. PostToolUse hooks can add feedback for the model.
     if (this.o.hooks.has('PostToolUse')) {

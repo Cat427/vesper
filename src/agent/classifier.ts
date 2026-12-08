@@ -3,6 +3,18 @@
 import type { LlmClient } from '../llm/client.js';
 import { parseLooseJson } from '../llm/parse.js';
 import type { Message } from '../llm/types.js';
+import { stripShellComments } from '../permissions.js';
+
+/**
+ * What the check is shown of an action. Text the agent wrote about the action (a command's
+ * description, shell comments) is left out: the check judges what will run, not the agent's
+ * story about it.
+ */
+export function forJudge(tool: string, input: Record<string, unknown>): Record<string, unknown> {
+  const { description: _d, ...rest } = input;
+  if (tool === 'Bash' && typeof rest.command === 'string') rest.command = stripShellComments(rest.command);
+  return rest;
+}
 
 export interface Verdict {
   decision: 'allow' | 'ask';

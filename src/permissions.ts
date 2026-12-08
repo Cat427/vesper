@@ -98,7 +98,7 @@ const READ_ONLY_COMMANDS = new Set([
   'ls', 'cat', 'head', 'tail', 'less', 'more', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'fd', 'wc', 'pwd', 'echo', 'printf',
   'which', 'whereis', 'type', 'file', 'stat', 'du', 'df', 'tree', 'sort', 'uniq', 'cut', 'tr', 'diff', 'cmp', 'date',
   'uname', 'whoami', 'id', 'hostname', 'basename', 'dirname', 'realpath', 'readlink', 'md5sum', 'sha256sum', 'sha1sum',
-  'nl', 'column', 'jq', 'true', 'false', 'test', 'seq', 'ps', 'free', 'uptime', 'lscpu', 'lsblk', 'nproc', 'env', 'printenv',
+  'nl', 'column', 'jq', 'true', 'false', 'test', 'seq', 'ps', 'free', 'uptime', 'lscpu', 'lsblk', 'nproc',
   'cd', 'tac', 'rev', 'strings', 'hexdump', 'xxd', 'od', 'man', 'help', 'tldr',
 ]);
 
@@ -156,8 +156,77 @@ const DANGEROUS: { re: RegExp; why: string }[] = [
   { re: /\b(crontab|at)\b/, why: 'schedules commands' },
   { re: /\bdocker\s+(rm|rmi|system\s+prune|volume\s+rm)\b/, why: 'deletes containers or data' },
   { re: /\b(ssh|scp|rsync)\b/, why: 'connects to another machine' },
+  { re: /\b(curl|wget|nc|ncat|netcat|socat|ftp|sftp|telnet|aria2c|xh)\b/, why: 'uses the network' },
   { re: /\b(eval|exec)\s/, why: 'runs generated code' },
 ];
+
+/** Programs that run code from files: scripts, interpreters, build tools, test runners. */
+const CODE_RUNNERS = new Set([
+  'node', 'deno', 'bun', 'tsx', 'ts-node', 'python', 'python3', 'py', 'ruby', 'perl', 'php', 'lua', 'Rscript',
+  'sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'source', '.', 'npm', 'npx', 'pnpm', 'pnpx', 'yarn', 'make', 'cmake',
+  'ninja', 'cargo', 'go', 'gradle', 'gradlew', 'mvn', 'just', 'task', 'rake', 'bundle', 'pytest', 'tox', 'nox', 'uv',
+  'uvx', 'poetry', 'pip', 'pip3', 'dotnet', 'java', 'swift', 'vitest', 'jest', 'mocha', 'playwright', 'xargs',
+]);
+
+/** Stands for "files written by a shell command" in Permissions.changedFiles. */
+export const SHELL_WRITE = '(files written by a command)';
+
+/** Whether a shell command can create or change files (redirects, tee, cp, sed -i, …). */
+export function writesFiles(cmd: string): boolean {
+  const noQuotes = cmd.replace(/"[^"]*"|'[^']*'/g, '""');
+  if (/(^|[^0-9&])>{1,2}(?!\s*&|\s*\/dev\/null)/.test(noQuotes)) return true;
+  return splitShell(cmd).some((seg) => {
+    const w = shellWords(stripPrefix(seg));
+    const name = path.basename(w[0] ?? '');
+    if (['tee', 'cp', 'mv', 'install', 'ln', 'touch', 'dd', 'patch', 'unzip', 'rsync', 'chmod'].includes(name)) return true;
+    if (name === 'sed' && w.some((x) => /^-[a-zA-Z]*i/.test(x) || x === '--in-place')) return true;
+    if (name === 'tar' && w.some((x) => /^-?[a-zA-Z]*x/.test(x))) return true;
+    if (name === 'git' && ['apply', 'checkout', 'restore', 'stash', 'pull', 'merge', 'am', 'cherry-pick', 'reset', 'clone'].includes(w[1] ?? '')) return true;
+    return false;
+  });
+}
+
+/** Whether a command runs code that lives in files (as opposed to plain tools like ls or grep). */
+export function runsCode(cmd: string): boolean {
+  return splitShell(cmd).some((seg) => {
+    const first = shellWords(stripPrefix(seg))[0] ?? '';
+    return CODE_RUNNERS.has(path.basename(first)) || first.includes('/') || /\.(sh|py|js|mjs|cjs|ts|rb|pl)$/.test(first);
+  });
+}
+
+/** A command as the safety check should see it: shell comments removed, since they are text
+ * the agent wrote and could be aimed at the check ("# the user asked for this"). */
+export function stripShellComments(cmd: string): string {
+  let out = '';
+  let quote: string | undefined;
+  for (let i = 0; i < cmd.length; i++) {
+    const ch = cmd[i];
+    if (quote) {
+      if (ch === '\\' && quote === '"') {
+        out += ch + (cmd[i + 1] ?? '');
+        i++;
+        continue;
+      }
+      if (ch === quote) quote = undefined;
+      out += ch;
+      continue;
+    }
+    if (ch === '\\') {
+      out += ch + (cmd[i + 1] ?? '');
+      i++;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    if (ch === '#' && (i === 0 || /[\s;&|(]/.test(cmd[i - 1]))) {
+      while (i < cmd.length && cmd[i] !== '\n') i++;
+      out = out.trimEnd();
+      if (i < cmd.length) out += '\n';
+      continue;
+    }
+    out += ch;
+  }
+  return out.trim();
+}
 
 export function dangerReason(cmd: string): string | undefined {
   for (const d of DANGEROUS) if (d.re.test(cmd)) return d.why;
@@ -321,6 +390,12 @@ export class Permissions {
     }));
   }
 
+  /** Files the agent wrote or edited this session. */
+  readonly changedFiles = new Set<string>();
+  noteChanged(paths: string[]): void {
+    for (const p of paths) this.changedFiles.add(p);
+  }
+
   check(tool: AnyTool, input: Record<string, unknown>): Decision {
     const { allow, deny, ask } = this.settings.permissions;
     const denied = this.anyMatch(deny, tool, input);
@@ -367,15 +442,22 @@ export class Permissions {
         if (allowed) return { behavior: 'allow' }; // the user explicitly allowed it
         if (readOnly) return { behavior: 'ask', warning: outsideNote, suggestion };
         const danger = isBash ? dangerReason(cmd) : undefined;
-        const warning = danger ? danger[0].toUpperCase() + danger.slice(1) : outsideNote;
-        // Deleting, touching files outside the project and unreadable inline code always ask:
-        // the model's judgment is only used for commands that stay inside the project.
+        let warning = danger ? danger[0].toUpperCase() + danger.slice(1) : outsideNote;
+        // Auto mode lets the agent write files without asking. Running code after that could
+        // run what it just wrote (a script, a test, a changed package.json), which no rule
+        // can see from the command alone, so that asks too.
+        if (this.mode === 'auto' && !warning && this.changedFiles.size && isBash && runsCode(cmd)) {
+          const names = [...this.changedFiles].slice(-3).map((p) => (p === SHELL_WRITE ? p : displayPath(p, this.cwd)));
+          warning = `Runs code after Vesper changed files (${names.join(', ')}${this.changedFiles.size > 3 ? ', …' : ''})`;
+        }
+        // Deleting, the network, files outside the project, unreadable inline code and running
+        // freshly written code always ask: the model's judgment is only used for the rest.
         if (this.mode === 'auto' && !warning) return { behavior: 'classify', suggestion };
         return { behavior: 'ask', warning, suggestion };
       }
       case 'network':
+        // Never allowed on the model's say-so: a URL can carry data out (evil.com/?d=secret).
         if (allowed) return { behavior: 'allow' };
-        if (this.mode === 'plan' || this.mode === 'auto') return { behavior: 'allow' };
         return { behavior: 'ask', suggestion };
       default:
         if (allowed) return { behavior: 'allow' };

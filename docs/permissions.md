@@ -10,8 +10,8 @@ Press **Shift+Tab** to cycle, or use `/mode`, `--mode`, `--plan`, `--auto`, `--a
 |---|---|---|---|---|
 | `default` | run | ask | ask | ask |
 | `acceptEdits` | run | run | ask | ask |
-| `plan` | run | refused | refused | run |
-| `auto` | run | run | safe ones run, risky ones ask, unclear ones go to the safety judge | run |
+| `plan` | run | refused | refused | ask |
+| `auto` | run | run | safe ones run, risky ones ask, unclear ones go to the safety judge | ask |
 | `yolo` (`--yolo` only) | run | run | run | run |
 
 Whatever the mode (except yolo), Vesper **always asks** before:
@@ -33,14 +33,16 @@ Auto mode is for when you want the model to get on with it but still not wreck a
    - anything that deletes or wipes files: `rm` (any form), `rmdir`, `unlink`, `shred`, `truncate`, `find -delete`/`-exec`, `xargs rm`, `git clean`, `git reset --hard`
    - anything that uses a path outside your project folder: `~/…`, `$HOME/…`, absolute paths, `../…`, including redirects like `> ~/.profile` (`/tmp` and `/dev/null` are fine)
    - inline code that can't be inspected: `python -c`, `node -e`, `bash -c`, `awk '{system(…)}'` …
-   - `sudo`, `git push`, disk tools, system package installs, `curl | sh`, `ssh`, `kill` and more
+   - anything that uses the network: `curl`, `wget`, `nc`, `ssh`, `scp`, `rsync` … (and the WebFetch tool, unless you allowed that domain), because data can leave in a request
+   - running code after the agent changed files this session: `npm test`, `node x.js`, `./run.sh`, `make`, `pytest` … Auto mode lets the agent write files freely, so running code afterwards could run what it just wrote. Allow a command for the session once and it runs from then on
+   - `sudo`, `git push`, disk tools, system package installs, `kill` and more
 
    The prompt tells you why it's asking.
 3. What's left (commands that stay inside the project and don't delete anything, like `npm test` or `python app.py`) goes to the **safety judge**: the model is asked, with thinking off and temperature 0, whether the command is a normal step for what you asked. If it says yes, the command runs; otherwise you're asked, with the judge's reason.
 
 So the judge only ever decides about ordinary commands inside your project. It is never the thing standing between your files and deletion.
 
-The judge only sees your messages and the command, not the files, so a model can't talk it into something by writing persuasive comments. Turn it off with `"autoMode": {"classifier": false}`; unclear commands then ask. Use `classifierModel` to run the judge on a smaller, faster model.
+The judge sees your messages and the command, never the files, web pages or the agent's reasoning. Shell comments and the command's description are removed before it looks, so the agent can't leave it notes like "# the user asked for this". It is still a model and can still be fooled by a cleverly built command, which is why everything above it is fixed rules. `env` and `printenv` don't count as harmless reads, because they print your secrets. Turn it off with `"autoMode": {"classifier": false}`; unclear commands then ask. Use `classifierModel` to run the judge on a smaller, faster model.
 
 ## Rules
 
