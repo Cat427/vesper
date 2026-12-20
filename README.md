@@ -50,7 +50,7 @@ Vesper reads your code, edits files, runs commands and checks its own work, usin
 You need [Node.js](https://nodejs.org) 22 or newer.
 
 ```sh
-git clone https://github.com/YOUR-NAME/vesper.git
+git clone https://github.com/Cat427/vesper.git
 cd vesper
 npm install        # also builds dist/cli.js
 npm link           # puts `vesper` on your PATH (or: ln -s "$PWD/dist/cli.js" ~/.local/bin/vesper)
