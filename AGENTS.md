@@ -16,6 +16,7 @@ A terminal coding agent for local models (OpenAI-compatible servers), written in
 - `src/agent/agent.ts`: the agent loop; emits events (`AgentEvents`) that the UI or print mode handle
 - `src/llm/`: streaming client; `parse.ts` splits `<think>`/`<tool_call>` text and repairs JSON
 - `src/tools/`: built-in tools; each is a `Tool` with `kind` (read/edit/exec/network/other/external), `label`, `paths`, `preview`, `run`
+- `src/shell.ts`: reads a shell command into words, redirects and variables, the way bash would
 - `src/permissions.ts`: modes and rules; `check()` returns allow/deny/ask/classify
 - `src/ui/App.tsx`: the interactive UI. Two modes: full-screen (default; alternate screen, `src/ui/Transcript.tsx` renders finished items to cached lines and shows a scrollable window of them) and inline (`--inline`; finished output goes into Ink's `<Static>`, printed once). In both, only the unfinished tail of the stream is live.
 

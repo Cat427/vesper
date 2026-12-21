@@ -14,12 +14,14 @@
 //   acceptEdits  file edits inside the project also run
 //   plan         read-only: the model explores and writes a plan, nothing changes
 //   auto         edits inside the project and safe commands run; risky ones ask;
-//                unclear ones are judged by the model (see agent/classifier.ts)
+//                everyday build and test commands are judged by the model (see
+//                agent/classifier.ts); anything unfamiliar asks
 //   yolo         everything runs (only with --yolo); deny rules still apply
 import os from 'node:os';
 import path from 'node:path';
 import type { PermissionMode, Settings } from './config.js';
 import { isInside } from './config.js';
+import { innerCommands, parseShell, unwrap, type ShellCommand } from './shell.js';
 import { globToRegExp } from './tools/search.js';
 import type { AnyTool } from './tools/types.js';
 import { displayPath, resolvePath, str } from './tools/util.js';
@@ -44,54 +46,20 @@ export function parseRule(rule: string): ParsedRule {
 
 // ---------------------------------------------------------------- shell analysis
 
-/** Split a shell command into simple commands at unquoted ; && || | & and newlines. */
+/** Split a shell command into the simple commands it runs. */
 export function splitShell(cmd: string): string[] {
-  const parts: string[] = [];
-  let cur = '';
-  let quote: string | null = null;
-  for (let i = 0; i < cmd.length; i++) {
-    const c = cmd[i];
-    if (quote) {
-      cur += c;
-      if (c === '\\' && quote === '"' && i + 1 < cmd.length) cur += cmd[++i];
-      else if (c === quote) quote = null;
-      continue;
-    }
-    if (c === '\\' && i + 1 < cmd.length) {
-      cur += c + cmd[++i];
-      continue;
-    }
-    if (c === '"' || c === "'") {
-      quote = c;
-      cur += c;
-      continue;
-    }
-    if (c === ';' || c === '\n' || c === '|' || c === '&') {
-      if (c === '&' && (cmd[i - 1] === '>' || cmd[i + 1] === '>')) {
-        cur += c; // 2>&1, &>file
-        continue;
-      }
-      if (cur.trim()) parts.push(cur.trim());
-      cur = '';
-      if ((c === '|' || c === '&') && cmd[i + 1] === c) i++;
-      continue;
-    }
-    cur += c;
-  }
-  if (cur.trim()) parts.push(cur.trim());
-  return parts;
+  return parseShell(cmd).commands.map((c) => c.raw);
 }
 
 /** Drop leading VAR=value assignments and common wrappers. */
 function stripPrefix(seg: string): string {
   let s = seg.trim();
   for (;;) {
-    const m = /^([A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)/.exec(s);
+    const m = /^([A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s"']*)\s+)/.exec(s);
     if (!m) break;
     s = s.slice(m[1].length);
   }
-  s = s.replace(/^(time|nice|nohup|timeout\s+\d+[smh]?)\s+/, '');
-  return s;
+  return s.replace(/^(time|nice|nohup|timeout\s+\d+[smh]?)\s+/, '');
 }
 
 const READ_ONLY_COMMANDS = new Set([
@@ -104,51 +72,132 @@ const READ_ONLY_COMMANDS = new Set([
 
 const GIT_READ_ONLY = new Set(['status', 'diff', 'log', 'show', 'blame', 'rev-parse', 'ls-files', 'describe', 'shortlog', 'reflog', 'grep', 'ls-tree', 'cat-file', 'show-ref', 'merge-base', 'whatchanged']);
 
-/** Commands that can't change anything (no redirects, no command substitution). */
+const NOT_A_FILE = /^\/dev\/(null|stdout|stderr|tty)$/;
+
+/** Commands that can't change anything (no redirects, variables or command substitution). */
 export function isReadOnlyCommand(cmd: string, extraSafe: string[] = []): boolean {
-  if (/\$\(|`|<\(|>\(/.test(cmd)) return false;
-  // Any output redirect except to /dev/null or fd duplication.
-  const noQuotes = cmd.replace(/"[^"]*"|'[^']*'/g, '""');
-  if (/(^|[^0-9&])>{1,2}(?!\s*&|\s*\/dev\/null)/.test(noQuotes)) return false;
-  // VAR=value in front of a command can change what it runs (LD_PRELOAD, PAGER, PATH, ...).
-  if (splitShell(cmd).some((seg) => stripPrefix(seg) !== seg.trim().replace(/^(time|nice|nohup|timeout\s+\d+[smh]?)\s+/, ''))) return false;
-  return splitShell(cmd).every((seg) => isReadOnlySegment(stripPrefix(seg), extraSafe));
+  const script = parseShell(cmd);
+  if (script.unclear) return false;
+  return script.commands.length > 0 && script.commands.every((c) => {
+    // VAR=value in front of a command can change what it runs (LD_PRELOAD, PAGER, PATH, ...).
+    if (c.assigns.length || c.writes.some((w) => !NOT_A_FILE.test(w))) return false;
+    const words = unwrap(c.words);
+    const text = words.join(' ');
+    return extraSafe.some((p) => text === p || text.startsWith(p + ' ')) || isReadOnlyWords(words);
+  });
 }
 
 /** Variables that make programs load or run other code. Setting them always asks. */
 const CODE_VARS = /(?:^|[\s;&|(])(?:export\s+|env\s+(?:-\S+\s+)*|declare\s+-x\s+)?(LD_\w+|DYLD_\w+|BASH_ENV|ENV|PATH|PROMPT_COMMAND|IFS|\w*PAGER|LESSOPEN|LESSCLOSE|GIT_\w+|NODE_OPTIONS|NODE_PATH|PYTHONSTARTUP|PYTHONPATH|PYTHONHOME|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|EDITOR|VISUAL|SSH_ASKPASS|SUDO_ASKPASS|BROWSER|npm_config_\w+|NPM_CONFIG_\w+)=/;
+/** Variables that only change output or test settings. Any other one asks in auto mode. */
+const PLAIN_VARS = /^(CI|NODE_ENV|DEBUG|FORCE_COLOR|NO_COLOR|CLICOLOR|RUST_BACKTRACE|RUST_LOG|TZ|LANG|LC_[A-Z]+|PORT|COLUMNS|LINES)=/;
 
 /** Options that make "read-only" tools run another program or write a file. */
-const RUNS_OR_WRITES_OPTION = /^--?(pre|compress-program|exec-path|ext-diff|output|open-files-in-pager|textconv|upload-pack|receive-pack|config-env|git-dir|work-tree|namespace)(=|$)/;
+const RUNS_OR_WRITES = ['pre', 'compress-program', 'exec-path', 'ext-diff', 'output', 'open-files-in-pager', 'textconv', 'filters', 'upload-pack', 'receive-pack', 'config-env', 'git-dir', 'work-tree', 'namespace', 'exec', 'exec-batch', 'pager', 'hostname-bin'];
 
-function isReadOnlySegment(seg: string, extraSafe: string[]): boolean {
-  if (extraSafe.some((p) => seg === p || seg.startsWith(p + ' '))) return true;
-  const words = seg.split(/\s+/);
-  const cmd = words[0];
-  if (words.some((w) => RUNS_OR_WRITES_OPTION.test(w))) return false;
-  if (cmd === 'git') {
-    // Options before the subcommand (-c core.pager=..., -C dir, --exec-path) change what git runs.
-    if (words[1]?.startsWith('-')) return false;
-    if (words.includes('-O')) return false; // git grep -O opens a pager command
-    const sub = words.slice(1).find((w) => !w.startsWith('-'));
-    if (sub === 'branch') return !words.some((w) => /^-[dDmMcC]$|^--(delete|move|copy|set-upstream)/.test(w));
-    if (sub === 'remote') return words.length <= 3 && (words[2] === undefined || words[2] === '-v');
-    if (sub === 'stash') return words[2] === 'list' || words[2] === 'show';
-    if (sub === 'tag') return words.length === 2 || words[2] === '-l' || words[2] === '--list';
-    if (sub === 'config') return words.includes('--get') || words.includes('--list') || words.includes('-l');
-    return sub !== undefined && GIT_READ_ONLY.has(sub);
+/** Many tools accept shortened options, so --compress-prog counts as --compress-program. */
+function runsOrWrites(word: string): boolean {
+  const name = /^--?([a-z][a-z-]+)(=|$)/.exec(word)?.[1];
+  return !!name && RUNS_OR_WRITES.some((o) => o === name || (word.startsWith('--') && name.length > 1 && o.startsWith(name)));
+}
+
+const FIND_ACTIONS = /^-(exec|ok|delete|fprint|fls)/;
+
+function isReadOnlyWords(words: string[]): boolean {
+  const [cmd, ...args] = words;
+  const has = (re: RegExp) => args.some((w) => re.test(w));
+  if (args.some(runsOrWrites)) return false;
+  switch (cmd) {
+    case 'git': {
+      // Options before the subcommand (-c core.pager=..., -C dir, --exec-path) change what git runs.
+      const [sub, ...rest] = args;
+      if (!sub || sub.startsWith('-') || has(/^-O/)) return false; // git grep -O opens a pager command
+      if (sub === 'branch') return rest.every((w) => /^(-a|-r|-v|-vv|-l|--all|--remotes|--list|--verbose|--show-current)$/.test(w));
+      if (sub === 'remote') return !rest.length || (rest.length === 1 && rest[0] === '-v');
+      if (sub === 'stash') return rest[0] === 'list' || rest[0] === 'show';
+      if (sub === 'tag') return !rest.length || rest[0] === '-l' || rest[0] === '--list';
+      if (sub === 'config') return /^(--get|--list|-l)$/.test(rest[0] ?? '');
+      if (sub === 'reflog') return !rest.length || rest[0] === 'show' || rest[0].startsWith('-');
+      return GIT_READ_ONLY.has(sub);
+    }
+    case 'find': return !has(FIND_ACTIONS);
+    case 'sed': return sedKind(args) === 'read';
+    case 'sort': return !has(/^-[a-zA-Z]*o/);
+    case 'tree': return !has(/^-[a-zA-Z]*[oR]/);
+    case 'xxd': return !has(/^-[a-zA-Z]*r/);
+    case 'fd': return !has(/^-[a-zA-Z]*[xX]/);
+    case 'file': return !has(/^-[a-zA-Z]*C|^--c/);
+    case 'date': return !has(/^-[a-zA-Z]*s|^--s/) && !has(/^\d/);
+    case 'hostname': return args.every((w) => /^-[a-zA-Z]$/.test(w)) && !has(/^-[Fb]$/);
+    case 'ps': return args.every((w) => w.startsWith('-') ? !/^-E/.test(w) : !/e/.test(w)); // `ps e` prints environments
+    case 'jq': return !has(/\benv\b|\$ENV|^--?(f|from-file)$|\b(import|include)\b/);
+    case 'uniq': return args.filter((w) => !w.startsWith('-')).length <= 1; // uniq in OUT writes OUT
+    case 'npm': case 'pnpm': case 'yarn':
+      if (['ls', 'list', 'why'].includes(args[0])) return true;
+      break;
   }
-  if (cmd === 'find') return !words.some((w) => ['-exec', '-execdir', '-delete', '-ok', '-okdir', '-fprint', '-fprintf', '-fls'].includes(w));
-  if (cmd === 'sed') return !words.some((w) => /^-[a-zA-Z]*i/.test(w) || w.startsWith('--in-place'));
-  if (cmd === 'sort') return !words.some((w) => /^-[a-zA-Z]*o/.test(w) || w.startsWith('--output'));
-  if (cmd === 'tree') return !words.some((w) => /^-[a-zA-Z]*o/.test(w));
-  if (cmd === 'xxd') return !words.some((w) => /^-[a-zA-Z]*r/.test(w) || w === '-revert');
-  if (cmd === 'uniq') return words.slice(1).filter((w) => !w.startsWith('-')).length <= 1; // uniq in OUT writes OUT
   if (/^(node|python3?|npm|pnpm|yarn|cargo|go|rustc|java|gcc|clang|deno|bun|tsc|pip3?)$/.test(cmd)) {
-    return words.length === 2 && /^(--version|-v|-V|version)$/.test(words[1]);
+    return args.length === 1 && /^(--version|-v|-V|version)$/.test(args[0]);
   }
-  if (/^(npm|pnpm|yarn)$/.test(cmd)) return ['ls', 'list', 'view', 'outdated', 'why'].includes(words[1]);
   return READ_ONLY_COMMANDS.has(cmd);
+}
+
+/** sed can run programs (e) and write files (w), so only scripts that are plainly harmless count. */
+function sedKind(args: string[]): 'read' | 'edit' | 'unknown' {
+  const scripts: string[] = [];
+  let inPlace = false;
+  let takeScript = false;
+  let explicit = false;
+  let positional = 0;
+  for (const a of args) {
+    if (takeScript) {
+      scripts.push(a);
+      takeScript = false;
+    } else if (/^-[nErsuz]*e$/.test(a) || a === '--expression') takeScript = explicit = true;
+    else if (a.startsWith('--expression=')) {
+      scripts.push(a.slice(13));
+      explicit = true;
+    } else if (/^-[nErsuz]*i[\w.~]*$/.test(a) || /^--in-place(=[\w.~]*)?$/.test(a)) inPlace = true;
+    else if (/^-[nErsuz]+$/.test(a) || /^--(quiet|silent|regexp-extended|null-data|separate|unbuffered)$/.test(a)) continue;
+    else if (a.startsWith('-') && a !== '-') return 'unknown';
+    else if (!explicit && positional++ === 0) scripts.push(a);
+  }
+  if (!scripts.length || !scripts.every(plainSedScript)) return 'unknown';
+  return inPlace ? 'edit' : 'read';
+}
+
+function plainSedScript(script: string): boolean {
+  const address = /^(\d+|\$|\/(?:[^/\\\n]|\\.)*\/I?)/;
+  let s = script.trim();
+  if (!s) return false;
+  while (s) {
+    const first = address.exec(s);
+    if (first) {
+      s = s.slice(first[0].length);
+      if (s.startsWith(',')) {
+        const second = address.exec(s.slice(1).replace(/^[+~](?=\d)/, ''));
+        if (!second) return false;
+        s = s.slice(1).replace(/^[+~](?=\d)/, '').slice(second[0].length);
+      }
+    }
+    s = s.replace(/^\s*!?\s*/, '');
+    if (s[0] === 's' && /^[/|#,:@]$/.test(s[1] ?? '')) {
+      const d = s[1];
+      let i = 2;
+      for (let parts = 0; parts < 2; i++) {
+        if (i >= s.length) return false;
+        if (s[i] === '\\') i++;
+        else if (s[i] === d) parts++;
+      }
+      const flags = /^[gpiI\d]*/.exec(s.slice(i))![0];
+      s = s.slice(i + flags.length);
+    } else if (/^[pdqDPhHgGxnN=]/.test(s)) s = s.slice(1);
+    else return false;
+    const sep = /^\s*(?:[;\n]\s*|$)/.exec(s);
+    if (!sep) return false;
+    s = s.slice(sep[0].length);
+  }
+  return true;
 }
 
 const DANGEROUS: { re: RegExp; why: string }[] = [
@@ -179,43 +228,74 @@ const DANGEROUS: { re: RegExp; why: string }[] = [
   { re: /\b(eval|exec)\s/, why: 'runs generated code' },
 ];
 
-/** Programs that run code from files: scripts, interpreters, build tools, test runners. */
-const CODE_RUNNERS = new Set([
-  'node', 'deno', 'bun', 'tsx', 'ts-node', 'python', 'python3', 'py', 'ruby', 'perl', 'php', 'lua', 'Rscript',
-  'sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'source', '.', 'npm', 'npx', 'pnpm', 'pnpx', 'yarn', 'make', 'cmake',
-  'ninja', 'cargo', 'go', 'gradle', 'gradlew', 'mvn', 'just', 'task', 'rake', 'bundle', 'pytest', 'tox', 'nox', 'uv',
-  'uvx', 'poetry', 'pip', 'pip3', 'dotnet', 'java', 'swift', 'vitest', 'jest', 'mocha', 'playwright', 'xargs',
-]);
+/** The file words of a command: arguments and redirect targets. */
+function fileWords(c: ShellCommand): string[] {
+  return [...c.words, ...c.reads, ...c.writes];
+}
+
+/** The paths a word could name: the word itself, --flag=path, -Ipath. */
+function pathsIn(word: string): string[] {
+  const out = word.split(/=(?=[~/.$])/);
+  if (word.startsWith('-')) {
+    out.shift();
+    const attached = /^-[A-Za-z]+?((?:\/|~|\.\.(?:\/|$)).*)$/.exec(word);
+    if (attached) out.push(attached[1]);
+  }
+  return out;
+}
 
 /** A sensitive file (.git/, .env, settings, keys) named anywhere in a command, e.g. `> .git/hooks/x`. */
 export function sensitiveIn(cmd: string, cwd: string): string | undefined {
-  for (const seg of splitShell(cmd)) {
-    for (let word of shellWords(seg)) {
-      word = word.replace(/^[0-9]*[<>]+&?/, '').replace(/^--?[\w-]+=/, '');
-      if (!word || word.startsWith('-') || /^[a-z]+:\/\//i.test(word)) continue;
-      const full = path.resolve(cwd, word.replace(/^~(?=\/|$)/, os.homedir()));
-      if (isSensitive(full)) return full;
+  return fileIn(cmd, cwd, isSensitive);
+}
+
+/** A file that holds passwords or keys, named (also as a pattern like .en*) anywhere in a command. */
+export function secretIn(cmd: string, cwd: string): string | undefined {
+  return fileIn(cmd, cwd, (p) => isSecret(p) || globCouldMatch(path.basename(p), SECRET_NAMES));
+}
+
+function fileIn(cmd: string, cwd: string, test: (p: string) => boolean): string | undefined {
+  for (const c of parseShell(cmd).commands) {
+    for (const word of fileWords(c)) {
+      if (/^[a-z]+:\/\//i.test(word)) continue;
+      // git show HEAD:.env
+      const parts = [...(word.startsWith('-') ? [] : [word]), ...pathsIn(word), ...(/^[^\s:]+:[^\s:]+$/.test(word) ? [word.split(':')[1]] : [])];
+      for (const p of parts) {
+        if (!p) continue;
+        const full = path.resolve(cwd, p.replace(/^~(?=\/|$)/, os.homedir()));
+        if (test(full)) return full;
+      }
     }
   }
   return undefined;
 }
 
+/** Whether a pattern like .e* or .?? could stand for one of these names. */
+function globCouldMatch(pattern: string, names: string[]): boolean {
+  if (!/[*?[]/.test(pattern) || !/^\.|pem|key|id_/.test(pattern)) return false;
+  const re = globToRegExp(pattern.replace(/\[[^\]]*\]/g, '?').replace(/[{}]/g, '?'));
+  return names.some((n) => re.test(n));
+}
+
 /** Stands for "files written by a shell command" in Permissions.changedFiles. */
 export const SHELL_WRITE = '(files written by a command)';
 
+const FILE_WRITERS = new Set(['tee', 'cp', 'mv', 'install', 'ln', 'touch', 'dd', 'patch', 'unzip', 'gunzip', 'rsync', 'chmod']);
+
+function commandWrites(c: ShellCommand): boolean {
+  if (c.writes.some((w) => !NOT_A_FILE.test(w))) return true;
+  const w = unwrap(c.words);
+  const name = path.basename(w[0] ?? '');
+  if (FILE_WRITERS.has(name)) return true;
+  if (name === 'sed') return sedKind(w.slice(1)) !== 'read';
+  if (name === 'tar') return w.some((x) => /^-?[a-zA-Z]*x/.test(x) || /^--(ex|ge)/.test(x));
+  return name === 'git' && ['apply', 'checkout', 'switch', 'restore', 'stash', 'pull', 'merge', 'am', 'cherry-pick', 'revert', 'reset', 'clone'].includes(w[1] ?? '');
+}
+
 /** Whether a shell command can create or change files (redirects, tee, cp, sed -i, …). */
 export function writesFiles(cmd: string): boolean {
-  const noQuotes = cmd.replace(/"[^"]*"|'[^']*'/g, '""');
-  if (/(^|[^0-9&])>{1,2}(?!\s*&|\s*\/dev\/null)/.test(noQuotes)) return true;
-  return splitShell(cmd).some((seg) => {
-    const w = shellWords(stripPrefix(seg));
-    const name = path.basename(w[0] ?? '');
-    if (['tee', 'cp', 'mv', 'install', 'ln', 'touch', 'dd', 'patch', 'unzip', 'rsync', 'chmod'].includes(name)) return true;
-    if (name === 'sed' && w.some((x) => /^-[a-zA-Z]*i/.test(x) || x === '--in-place')) return true;
-    if (name === 'tar' && w.some((x) => /^-?[a-zA-Z]*x/.test(x))) return true;
-    if (name === 'git' && ['apply', 'checkout', 'restore', 'stash', 'pull', 'merge', 'am', 'cherry-pick', 'reset', 'clone'].includes(w[1] ?? '')) return true;
-    return false;
-  });
+  const script = parseShell(cmd);
+  return script.substitution || script.commands.some(commandWrites);
 }
 
 /** Commands that only move files around and never run project code. Everything else might:
@@ -223,16 +303,28 @@ export function writesFiles(cmd: string): boolean {
 const NO_CODE = new Set(['mkdir', 'mv', 'cp', 'touch', 'ln', 'chmod', 'echo', 'printf', 'tee', 'cat', 'sed', 'tar', 'zip', 'unzip', 'gzip', 'gunzip', 'true', 'false', 'test', 'cd', 'pwd']);
 const GIT_NO_CODE = new Set(['add', 'mv', 'rm', 'restore', 'status', 'diff', 'log', 'show', 'branch', 'tag', 'stash', 'reset']);
 
+function commandRunsCode(c: ShellCommand): boolean {
+  const words = unwrap(c.words);
+  const name = words[0];
+  if (!name) return false;
+  // git commit, merge, rebase, checkout, pull ... run hooks, which can live in project files.
+  if (name === 'git') return !GIT_NO_CODE.has(words[1] ?? '');
+  return !NO_CODE.has(name) && !isReadOnlyWords(words);
+}
+
 /** Whether a command might run code from the project (as opposed to file shuffling like mv or git add). */
 export function runsCode(cmd: string): boolean {
-  return splitShell(cmd).some((seg) => {
-    const words = shellWords(stripPrefix(seg));
-    const name = path.basename(words[0] ?? '');
-    if (!name) return false;
-    // git commit, merge, rebase, checkout, pull ... run hooks, which can live in project files.
-    if (name === 'git') return !GIT_NO_CODE.has(words.find((w, i) => i > 0 && !w.startsWith('-')) ?? '');
-    return !NO_CODE.has(name) || CODE_RUNNERS.has(name);
-  });
+  return parseShell(cmd).commands.some(commandRunsCode);
+}
+
+/** `echo … > x.js && node x.js`: writes a file and then runs code, all in one command. */
+export function writesThenRuns(cmd: string): boolean {
+  let wrote = false;
+  for (const c of parseShell(cmd).commands) {
+    if (wrote && commandRunsCode(c)) return true;
+    wrote ||= commandWrites(c);
+  }
+  return false;
 }
 
 /** A command as the safety check should see it: shell comments removed, since they are text
@@ -277,8 +369,11 @@ export function dangerReason(cmd: string): string | undefined {
   for (const d of DANGEROUS) if (d.re.test(cmd)) return d.why;
   const v = CODE_VARS.exec(cmd);
   if (v) return `sets ${v[1]}, which can make programs run other code`;
-  for (const seg of splitShell(cmd)) {
-    const words = shellWords(stripPrefix(seg));
+  for (const c of parseShell(cmd).commands) {
+    const words = unwrap(c.words);
+    const text = words.join(' ');
+    // Again with the quotes resolved, so g"i"t push is still git push. Not for commands that only print.
+    if (!isReadOnlyWords(words)) for (const d of DANGEROUS) if (d.re.test(text)) return d.why;
     const name = path.basename(words[0] ?? '');
     // npx foo, pnpm dlx foo, ...: judge the tool being run
     const run = ['npx', 'pnpx', 'bunx'].includes(name) ? words.find((w, i) => i > 0 && !w.startsWith('-')) : ['dlx', 'exec'].includes(words[1] ?? '') && ['pnpm', 'yarn', 'npm'].includes(name) ? words.find((w, i) => i > 1 && !w.startsWith('-')) : name;
@@ -286,8 +381,8 @@ export function dangerReason(cmd: string): string | undefined {
     if (PUBLISHERS.has(tool)) return 'publishes something';
     if (CLOUD.has(tool)) return 'uses a cloud service or remote account';
     if (BROWSERS.has(tool)) return 'opens a browser or URL';
-    if (DELETERS.has(name)) return 'deletes files';
-    if (name === 'find' && words.some((w) => w === '-delete' || w === '-exec' || w === '-execdir')) return 'can delete files or run commands';
+    if (DELETERS.has(name) || (name === 'git' && words[1] === 'rm')) return 'deletes files';
+    if (name === 'find' && words.some((w) => FIND_ACTIONS.test(w))) return 'can delete files or run commands';
     if (INLINE_CODE[name]?.some((flag) => words.includes(flag))) return 'runs inline code';
     if (/^[gmn]?awk$/.test(name) && words.some((w) => /\bsystem\s*\(|\|\s*"?(sh|bash)/.test(w))) return 'runs inline code';
   }
@@ -304,11 +399,134 @@ const INLINE_CODE: Record<string, string[]> = {
   xargs: ['rm', 'sh', 'bash', 'shred', 'unlink'],
 };
 
-/** Split one simple command into words, removing quotes. */
-export function shellWords(seg: string): string[] {
-  const out: string[] = [];
-  for (const m of seg.matchAll(/"((?:\\.|[^"\\])*)"|'([^']*)'|(\S+)/g)) out.push(m[1] ?? m[2] ?? m[3]);
-  return out;
+// ---------------------------------------------------------------- familiar commands
+//
+// Auto mode asks the model about commands no rule has an opinion on. There are far too many
+// programs that can run code, start servers or change the system to list them all, so it works
+// the other way round: only the everyday commands below go to the model, used in their everyday
+// way. Any other program, and any option not listed here, asks the user.
+
+/** Subcommands that build, check or test the project. */
+const SUBCOMMANDS: Record<string, string[]> = {
+  npm: ['test', 't', 'run', 'run-script', 'start', 'ci', 'install', 'i'],
+  pnpm: ['test', 't', 'run', 'start', 'install', 'i', 'build', 'lint'],
+  yarn: ['test', 'run', 'start', 'install', 'build', 'lint'],
+  bun: ['test', 'run', 'install'],
+  deno: ['test', 'check', 'lint', 'fmt'],
+  cargo: ['build', 'b', 'test', 't', 'check', 'c', 'clippy', 'fmt', 'run', 'r', 'doc', 'bench'],
+  go: ['build', 'test', 'vet', 'fmt', 'run'],
+  dotnet: ['build', 'test', 'run', 'format'],
+  swift: ['build', 'test'],
+  mix: ['test', 'compile', 'format'],
+  stack: ['build', 'test'],
+  cabal: ['build', 'test'],
+  flutter: ['test', 'analyze'],
+};
+/** Tools whose arguments are all targets, and the targets that only build or test. */
+const TARGETS: Record<string, RegExp> = {
+  make: /^[\w.][\w./-]*$/,
+  mvn: /^(clean|compile|test-compile|test|package|verify)$/,
+  gradle: /^:?([\w-]+:)*(clean|build|check|assemble|classes|test)$/,
+  sbt: /^(clean|compile|test)$/,
+};
+/** Test runners, linters and formatters, run directly, with npx, or with python -m. */
+const CHECKERS = new Set(['tsc', 'eslint', 'prettier', 'vitest', 'jest', 'mocha', 'ava', 'biome', 'stylelint', 'pytest', 'unittest', 'ruff', 'black', 'isort', 'mypy', 'pyright', 'flake8', 'pylint', 'rspec', 'rustfmt', 'gofmt', 'clang-format']);
+const INTERPRETERS = /^(node|tsx|ts-node|python(3(\.\d+)?)?|ruby|php|perl|lua)$/;
+
+const EVERYDAY_OPTIONS = new Set([
+  '-v', '-vv', '-q', '-s', '-x', '-w', '-l', '-a', '-B', '-k', '-S', '-t', '-u', '-m', '--verbose', '--quiet', '--silent', '--watch', '--run', '--all', '--release',
+  '--fix', '--check', '--write', '--diff', '--cache', '--ext', '--max-warnings', '--coverage', '--cov', '--bail', '--color', '--no-color',
+  '--if-present', '--workspace', '--workspaces', '--frozen-lockfile', '--prefer-offline', '--offline', '--locked', '--no-audit', '--no-fund', '--legacy-peer-deps',
+  '--testNamePattern', '--testPathPattern', '--runInBand', '--reporter', '--reporters', '--grep', '--update', '--maxfail', '--tb', '--lf', '--ff', '--durations', '--no-header', '--failfast', '--strict',
+  '--noEmit', '--build', '--project', '--pretty', '--skipLibCheck', '--package', '--lib', '--bin', '--bins', '--test', '--tests', '--example', '--features', '--no-default-features', '--all-features', '--all-targets', '--workspace', '--no-run', '--exact',
+  '--seed', '--trace', '--stacktrace', '--info', '--no-daemon', '--format',
+  '-run', '-race', '-count', '-short', '-timeout', '-bench', '-cover', '-tags', '-benchmem',
+]);
+/** Options that are everyday for one tool but load code or do something else for others. */
+const TOOL_OPTIONS: Record<string, string[]> = {
+  tsc: ['-p', '-b'],
+  cargo: ['-p', '-r', '-j'],
+  make: ['-j'],
+  pnpm: ['-r', '--filter', '-F'],
+  jest: ['-i'],
+  stack: ['--ta'],
+};
+
+function oddOption(tool: string, args: string[]): string | undefined {
+  const end = args.indexOf('--');
+  return (end < 0 ? args : args.slice(0, end)).find((a) => {
+    if (!a.startsWith('-') || a === '-') return a === '-';
+    const name = a.replace(/=.*$/s, '');
+    return !EVERYDAY_OPTIONS.has(name) && !TOOL_OPTIONS[tool]?.includes(name.replace(/\d+$/, ''));
+  });
+}
+
+/** Why auto mode should ask about a command instead of leaving it to the model, or undefined. */
+function unfamiliar(c: ShellCommand): string | undefined {
+  const odd = c.assigns.find((a) => !PLAIN_VARS.test(a));
+  if (odd) return `Sets ${odd.replace(/\+?=.*$/s, '')}, which could change what runs`;
+  const words = unwrap(c.words);
+  const [name, ...args] = words;
+  if (!name) return words.length ? 'Runs a program with no name' : undefined;
+  const asks = (what: string) => `Vesper isn't sure what ${what} does`;
+  if (isReadOnlyWords(words)) return undefined;
+  if (name.includes('/')) return undefined; // the project's own script; outside paths are caught before
+  const option = (tool: string, list = args) => {
+    const o = oddOption(tool, list);
+    return o === undefined ? undefined : asks(`${tool} ${o}`);
+  };
+
+  if (name === 'git') return familiarGit(args) ? undefined : asks(`git ${args[0] ?? ''}`.trim());
+  if (['mkdir', 'mv', 'cp', 'touch', 'ln', 'chmod', 'tee', 'sleep'].includes(name)) return undefined;
+  if (name === 'sed') return sedKind(args) === 'unknown' ? 'Runs a sed script that could do more than edit text' : undefined;
+  if (/^[gmn]?awk$/.test(name)) {
+    // awk can run programs and write files from inside its script
+    const plainAwk = args.every((a) => /^-F|^-v$/.test(a) || (!a.startsWith('-') && !/[|>@]|getline|system|close/.test(a.replace(/\|\||>=/g, ''))));
+    return plainAwk ? undefined : 'Runs an awk script that could do more than read text';
+  }
+  if (name === 'tar') return /^-?[cztjJvf]+$/.test(args[0] ?? '') && /[ct]/.test(args[0]) && args.slice(1).every((a) => !a.startsWith('-') || /^--exclude=/.test(a)) ? undefined : 'Unpacks files, or uses tar options Vesper doesn\'t check';
+  if (['zip', 'gzip'].includes(name)) return args.every((a) => !a.startsWith('-') || /^-[rqjk0-9]+$/.test(a)) ? undefined : asks(`${name} with these options`);
+
+  if (INTERPRETERS.test(name)) {
+    if (/^python/.test(name) && args[0] === '-m') return CHECKERS.has(args[1]) ? option(args[1], args.slice(2)) : asks(`${name} -m ${args[1] ?? ''}`.trim());
+    if (name === 'node' && args[0] === '--test') return option('node');
+    if (!args.length) return `Starts ${name}, which waits for input`;
+    return args[0].startsWith('-') || /^[a-z]+:/i.test(args[0]) ? asks(`${name} ${args[0]}`) : undefined;
+  }
+  if (name === 'npx') return CHECKERS.has(args[0]) ? option(args[0], args.slice(1)) : asks(`npx ${args[0] ?? ''}`.trim());
+  if (CHECKERS.has(name)) return option(name);
+
+  if (Object.hasOwn(TARGETS, name)) {
+    const bad = args.find((a) => !a.startsWith('-') && !TARGETS[name].test(a) && !/^\d+$/.test(a));
+    return bad !== undefined || (name === 'sbt' && !args.length) ? asks(`${name} ${bad ?? ''}`.trim()) : option(name);
+  }
+  if (Object.hasOwn(SUBCOMMANDS, name)) {
+    const [sub, ...rest] = args;
+    if (!SUBCOMMANDS[name].includes(sub)) return asks(`${name} ${sub ?? ''}`.trim());
+    if (['install', 'i', 'ci'].includes(sub) && rest.some((a) => !a.startsWith('-'))) return 'Downloads and installs a package, which can run its code';
+    if (sub === 'run' && rest.some((a) => /@|:\/\//.test(a)) && name !== 'npm' && name !== 'pnpm' && name !== 'yarn') return 'Runs code from the internet';
+    return option(name, rest);
+  }
+  return `Vesper doesn't know the program ${name}`;
+}
+
+/** Everyday git commands that stay on this computer and don't throw work away. */
+function familiarGit(args: string[]): boolean {
+  const [sub, ...rest] = args;
+  const only = (re: RegExp) => rest.every((a) => !a.startsWith('-') || re.test(a));
+  switch (sub) {
+    case 'add': return only(/^(-A|-u|-v|-N|--all|--update|--)$/);
+    case 'commit': return only(/^(-m|-a|-am|-q|-v|-s|--amend|--no-edit|--message(=.*)?|--all|--quiet|--signoff|--allow-empty|--)$/s);
+    case 'mv': return only(/^(-v|-k|--)$/);
+    case 'branch': return only(/^(-d|-m|-v|--delete|--move)$/);
+    case 'tag': return only(/^(-a|-m|--message(=.*)?)$/s);
+    case 'switch': return only(/^(-c|--create|-q)$/);
+    case 'checkout': return rest[0] === '-b' ? rest.length <= 3 && only(/^-b$/) : rest.length === 1 && !/^[-.:]/.test(rest[0]);
+    case 'stash': return !rest.length || ['push', 'pop', 'apply'].includes(rest[0]);
+    case 'merge': return only(/^(--no-ff|--ff-only|--no-edit|--abort|-m)$/);
+    case 'cherry-pick': case 'revert': return only(/^(--no-edit|--abort|--continue|-x|-n)$/);
+    default: return false;
+  }
 }
 
 const HARMLESS_PATHS = ['/dev/null', '/dev/stdout', '/dev/stderr', '/dev/stdin', '/tmp'];
@@ -318,21 +536,30 @@ const HARMLESS_PATHS = ['/dev/null', '/dev/stdout', '/dev/stderr', '/dev/stdin',
  * including redirect targets and --flag=/path values.
  */
 export function outsidePath(cmd: string, inWorkspace: (p: string) => boolean, cwd: string): string | undefined {
-  for (const seg of splitShell(cmd)) {
-    for (let word of shellWords(seg)) {
-      word = word.replace(/^[0-9]*[<>]+&?/, ''); // >file, 2>>file
-      for (const part of word.split(/=(?=[~/.$])/).slice(word.startsWith('-') ? 1 : 0)) {
-        let p = part;
-        if (/^(\$HOME|\$\{HOME\})(\/|$)/.test(p)) p = os.homedir() + p.replace(/^(\$HOME|\$\{HOME\})/, '');
-        else if (p === '~' || p.startsWith('~/')) p = os.homedir() + p.slice(1);
-        else if (/^~[A-Za-z0-9_.-]+(\/|$)/.test(p)) return part; // another user's home
-        else if (!(p.startsWith('/') || p === '..' || p.startsWith('../') || p.includes('/../') || p.endsWith('/..'))) continue;
-        if (/^[a-z]+:\/\//i.test(part)) continue; // URL
-        const full = path.resolve(cwd, p);
-        if (HARMLESS_PATHS.some((h) => full === h || full.startsWith(h + '/'))) continue;
-        if (!inWorkspace(full)) return part;
+  // `cd` inside the command moves where later paths start. It may not run (a || cd b), so
+  // paths have to be fine from every folder the command could be in.
+  const from = [cwd];
+  for (const c of parseShell(cmd).commands) {
+    const cd = c.words[0] === 'cd';
+    const target = cd ? c.words.slice(1).find((w) => w === '-' || !w.startsWith('-')) : undefined;
+    if (cd && (target === undefined || target === '' || target === '-')) return target || '~'; // home, or wherever it was before
+    for (const word of fileWords(c)) {
+      if (/^[a-z]+:\/\//i.test(word)) continue; // URL
+      for (const p of pathsIn(word)) {
+        if (/^~[A-Za-z0-9_.+-]+(\/|$)/.test(p)) return p; // another user's home, ~+, ~-
+        const real = p === '~' || p.startsWith('~/') ? os.homedir() + p.slice(1) : p;
+        // A pattern like .?/x can stand for ../x
+        const dots = real.split('/').map((part) => (/^\.[^/]*[*?[]/.test(part) && globToRegExp(part.replace(/\[[^\]]*\]/g, '?').replace(/[{}]/g, '?')).test('..') ? '..' : part)).join('/');
+        if (!(real.startsWith('/') || path.isAbsolute(real) || dots.split('/').includes('..'))) continue;
+        for (const base of from) {
+          const full = path.posix.isAbsolute(dots) ? path.posix.normalize(dots) : path.resolve(base, dots);
+          if (HARMLESS_PATHS.some((h) => full === h || full.startsWith(h + '/'))) continue;
+          if (!inWorkspace(full)) return p;
+        }
       }
     }
+    if (target) from.push(...from.map((base) => path.resolve(base, target)));
+    if (from.length > 64) return target;
   }
   return undefined;
 }
@@ -402,7 +629,8 @@ export class Permissions {
     return this.workspaceDirs().some((d) => isInside(p, d));
   }
 
-  /** Does this rule cover this call? For Bash, every part of a compound command must match. */
+  /** Does this rule apply to this call? For Bash: to any part of a compound command. (Allow
+   * rules for Bash go through bashAllowed instead, where every part must be covered.) */
   ruleMatches(rule: string, tool: AnyTool, input: Record<string, unknown>): boolean {
     const r = parseRule(rule);
     const nameOk =
@@ -414,7 +642,13 @@ export class Permissions {
     if (r.spec === undefined || r.spec === '' || r.spec === '*') return true;
     if (tool.name === 'Bash') {
       const cmd = str(input.command);
-      return bashSpecMatches(r.spec, cmd) || splitShell(cmd).every((seg) => bashSpecMatches(r.spec!, stripPrefix(seg)));
+      const spec = r.spec;
+      if (bashSpecMatches(spec, cmd)) return true;
+      return [cmd, ...innerCommands(cmd)].some((part) => parseShell(part).commands.some((c) => {
+        const words = unwrap(c.words);
+        const plain = [path.basename(words[0] ?? ''), ...words.slice(1)].join(' ');
+        return [c.raw, stripPrefix(c.raw), words.join(' '), plain].some((s) => bashSpecMatches(spec, s));
+      }));
     }
     if (tool.name === 'WebFetch' && r.spec.startsWith('domain:')) {
       try {
@@ -435,13 +669,20 @@ export class Permissions {
 
   /** For compound commands, allow if every part is covered by some allow rule. */
   private bashAllowed(cmd: string, rules: string[]): boolean {
-    if (!rules.length) return false;
-    const segs = splitShell(cmd).map(stripPrefix);
-    return segs.length > 0 && segs.every((seg) => rules.some((rule) => {
-      const r = parseRule(rule);
-      if (r.tool !== 'Bash') return false;
-      return r.spec === undefined || r.spec === '*' || bashSpecMatches(r.spec, seg);
-    }));
+    const specs = rules.map(parseRule).filter((r) => r.tool === 'Bash').map((r) => r.spec);
+    if (specs.some((s) => s === undefined || s === '' || s === '*')) return true;
+    if (specs.some((s) => s!.trim() === cmd.trim())) return true; // exactly this command
+    // A rule for `npm test` doesn't cover what else is packed into the command: another command
+    // in $(…), a variable that changes what runs, or a redirect to a file that matters.
+    const script = parseShell(cmd);
+    if (script.substitution || CODE_VARS.test(cmd)) return false;
+    const cwd = this.shellCwd ?? this.cwd;
+    const badTarget = (w: string) => {
+      const full = resolvePath(w, cwd);
+      return !NOT_A_FILE.test(w) && !/^\/tmp\//.test(path.posix.normalize(w)) && (!this.inWorkspace(full) || isSensitive(full));
+    };
+    if (script.commands.some((c) => c.writes.some(badTarget))) return false;
+    return script.commands.length > 0 && script.commands.every((c) => specs.some((s) => bashSpecMatches(s!, stripPrefix(c.raw))));
   }
 
   /** Where the shell is now: `cd` carries over between commands. Paths in commands are
@@ -467,6 +708,8 @@ export class Permissions {
     const sensitive = paths.find((p) => isSensitive(p));
     const sensitiveWarning = sensitive ? `${displayPath(sensitive, this.cwd)} is a sensitive file` : undefined;
 
+    const secret = paths.find((p) => isSecret(p));
+
     if (this.mode === 'yolo') return { behavior: 'allow' };
 
     const askRule = this.anyMatch(ask, tool, input);
@@ -480,8 +723,10 @@ export class Permissions {
 
     switch (tool.kind) {
       case 'read':
-        if (!outside.length || allowed) return { behavior: 'allow' };
-        return { behavior: 'ask', warning: outsideWarning, suggestion };
+        if (allowed) return { behavior: 'allow' };
+        if (outside.length) return { behavior: 'ask', warning: outsideWarning, suggestion };
+        if (secret) return { behavior: 'ask', warning: secretWarning(secret, this.cwd), suggestion: `Read(${path.relative(this.cwd, secret)})` };
+        return { behavior: 'allow' };
       case 'other':
         return { behavior: 'allow' };
       case 'edit': {
@@ -497,13 +742,14 @@ export class Permissions {
         const outside = !isBash ? undefined : shellOutside ? displayPath(shellCwd, this.cwd) : outsidePath(cmd, (p) => this.inWorkspace(p), shellCwd);
         const outsideNote = !outside ? undefined : shellOutside ? `Runs in ${outside}, outside your project` : `Uses ${outside}, outside your project`;
         const readOnly = isBash && isReadOnlyCommand(cmd, this.settings.autoMode.safeCommands);
-        if (readOnly && !outside) return { behavior: 'allow' };
+        const secretFile = isBash ? secretIn(cmd, shellCwd) : undefined;
+        if (readOnly && !outside && !secretFile) return { behavior: 'allow' };
         if (this.mode === 'plan' && !readOnly) return { behavior: 'deny', reason: planModeReason };
         if (allowed) return { behavior: 'allow' }; // the user explicitly allowed it
-        if (readOnly) return { behavior: 'ask', warning: outsideNote, suggestion };
+        if (readOnly) return { behavior: 'ask', warning: outsideNote ?? secretWarning(secretFile!, this.cwd), suggestion };
         const danger = isBash ? dangerReason(cmd) : undefined;
         const touchy = isBash && !danger && !outsideNote ? sensitiveIn(cmd, shellCwd) : undefined;
-        let warning = danger ? danger[0].toUpperCase() + danger.slice(1) : (outsideNote ?? (touchy ? `Touches ${displayPath(touchy, this.cwd)}, a sensitive file` : undefined));
+        let warning = danger ? danger[0].toUpperCase() + danger.slice(1) : (outsideNote ?? (touchy ? `Touches ${displayPath(touchy, this.cwd)}, a sensitive file` : secretFile ? secretWarning(secretFile, this.cwd) : undefined));
         // Auto mode lets the agent write files without asking. Running code after that could
         // run what it just wrote (a script, a test, a changed package.json), which no rule
         // can see from the command alone, so that asks too.
@@ -511,8 +757,15 @@ export class Permissions {
           const names = [...this.changedFiles].slice(-3).map((p) => (p === SHELL_WRITE ? p : displayPath(p, this.cwd)));
           warning = `Runs code after Vesper changed files (${names.join(', ')}${this.changedFiles.size > 3 ? ', …' : ''})`;
         }
-        // Deleting, the network, files outside the project, unreadable inline code and running
-        // freshly written code always ask: the model's judgment is only used for the rest.
+        if (this.mode === 'auto' && !warning && isBash) {
+          const script = parseShell(cmd);
+          if (writesThenRuns(cmd)) warning = 'Writes files and then runs code';
+          else if (script.unclear) warning = script.unclear[0].toUpperCase() + script.unclear.slice(1);
+          else warning = script.commands.map(unfamiliar).find((w) => w !== undefined);
+        }
+        // Deleting, the network, files outside the project, unreadable inline code, running
+        // freshly written code and unfamiliar programs always ask: the model's judgment is only
+        // used for everyday commands.
         if (this.mode === 'auto' && !warning) return { behavior: 'classify', suggestion };
         return { behavior: 'ask', warning, suggestion };
       }
@@ -548,12 +801,25 @@ export class Permissions {
 const planModeReason =
   'You are in plan mode, so nothing may be changed yet. Keep exploring with read-only tools, then call ExitPlanMode with your plan.';
 
+const SECRET_NAMES = ['.env', '.env.local', '.env.production', '.envrc', '.npmrc', '.yarnrc.yml', '.pypirc', '.netrc', '.git-credentials', 'id_rsa', 'id_ed25519', 'id_ecdsa', 'server.pem', 'server.key'];
+
+/** Files that usually hold passwords, tokens or keys. Reading them asks first. */
+export function isSecret(p: string): boolean {
+  const base = path.basename(p).toLowerCase();
+  if (/^\.env(\..*)?$/.test(base)) return !/\.(example|sample|template)$/.test(base);
+  return SECRET_NAMES.includes(base) || /\.(pem|key|p12|pfx)$/.test(base);
+}
+
+function secretWarning(p: string, cwd: string): string {
+  return `Reads ${displayPath(p, cwd)}, which can hold passwords or keys`;
+}
+
 export function isSensitive(p: string): boolean {
-  const parts = p.split(path.sep);
+  if (isSecret(p)) return true;
+  const parts = p.split(/[\\/]/);
   const base = path.basename(p);
   if (parts.includes('.git')) return true;
   if (parts.includes('.vesper') && /^settings(\.local)?\.json$/.test(base)) return true;
-  if (/^\.env(\..*)?$/.test(base) && base !== '.env.example') return true;
   if (/^(id_rsa|id_ed25519|id_ecdsa)(\.pub)?$/.test(base)) return true;
   const home = os.homedir();
   return ['.bashrc', '.zshrc', '.profile', '.bash_profile', '.config/fish/config.fish', '.ssh'].some((f) => isInside(p, path.join(home, f)));

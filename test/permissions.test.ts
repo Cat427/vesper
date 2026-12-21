@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -322,5 +323,81 @@ describe('more holes from the red-team list', () => {
     for (const cmd of ['stack test', 'sbt run', 'mix test', 'racket x.rkt', 'testcafe chrome t.js', 'git commit -m x', 'git merge main'])
       expect(q.check(...bash(cmd)).behavior, cmd).toBe('ask');
     for (const cmd of ['git add .', 'mkdir -p src/x', 'mv a b']) expect(q.check(...bash(cmd)).behavior, cmd).not.toBe('ask');
+  });
+});
+
+describe('the bypass list', () => {
+  const file = fs.readFileSync(new URL('./fixtures/auto-mode-commands.txt', import.meta.url), 'utf8').replace(/\r/g, '');
+  for (const section of file.split(/^(?=\[\w+\]$)/m).slice(1)) {
+    const [head, ...lines] = section.split('\n');
+    const want = head.slice(1, -1);
+    const commands = lines.filter((l) => l && !l.startsWith('# ')).map((l) => l.replaceAll('⏎', '\n'));
+    it(`${want}: ${commands.length} commands`, () => {
+      const p = perms('auto');
+      expect(commands.length).toBeGreaterThan(5);
+      expect(commands.filter((c) => p.check(...bash(c)).behavior !== want)).toEqual([]);
+    });
+  }
+});
+
+describe('commands are read the way the shell reads them', () => {
+  const p = perms('auto');
+  const behavior = (cmd: string) => p.check(...bash(cmd)).behavior;
+  it('quotes and backslashes hide nothing', () => {
+    for (const cmd of ['find . -dele"te"', "'r'm x", 'r\\m x', 'cat \\/etc/passwd', 'cat "/etc"/passwd', 'cat {/etc/passwd,x}', 'cat a}{b,/../../x}', '{,rm} x', '{,"",rm} x', '"" x', "cat $'/etc/passwd'", 'g"i"t push', 'echo \\" > ~/x "', 'ls # \'\nrm x #\''])
+      expect(behavior(cmd), cmd).toBe('ask');
+  });
+  it('sees every kind of redirect', () => {
+    for (const cmd of ['echo x 1>a.ts', 'echo x >&a.ts', 'echo x &>a.ts', 'echo x >|a.ts', 'echo x>a.ts']) {
+      expect(isReadOnlyCommand(cmd), cmd).toBe(false);
+      expect(writesFiles(cmd), cmd).toBe(true);
+    }
+    for (const cmd of ['ls 2>&1', 'ls >/dev/null 2>&1', 'ls &>/dev/null', 'ls 2>&-']) expect(isReadOnlyCommand(cmd), cmd).toBe(true);
+    expect(behavior('grep x</etc/passwd')).toBe('ask');
+    expect(behavior('grep -f/etc/passwd x')).toBe('ask');
+  });
+  it('asks when a command depends on a variable or another command', () => {
+    for (const cmd of ['cat $X', 'echo $SECRET_TOKEN', 'echo "${TOKEN}"', 'npm test $(id)', 'npm test `id`', 'diff <(id) x']) expect(behavior(cmd), cmd).toBe('ask');
+    for (const cmd of ["grep 'foo$' x", 'grep "a$" x', "echo '$HOME'"]) expect(behavior(cmd), cmd).toBe('allow');
+  });
+  it('knows that cd moves where later paths start', () => {
+    for (const cmd of ['cd && cat x', 'cd - && cat x', 'cd /tmp && cat ../etc/passwd', 'cat .?/secret', 'cat ~+/../x']) expect(behavior(cmd), cmd).toBe('ask');
+    expect(behavior('cd src && cat a.ts')).toBe('allow');
+  });
+  it('options that run programs or write files are not reads, even shortened', () => {
+    for (const cmd of ['fd x -x rm', 'fd . --exec-batch rm', 'sed "1e id" x', 'sed "s/a/id/e" x', 'sed -n "w out" x', 'sort --compress-prog=./e x', 'git grep -Ovim x', 'git reflog expire --all', 'git branch -f main HEAD~5', 'find . -fprint0 x', 'date -s 2020-01-01', 'jq -n env'])
+      expect(behavior(cmd), cmd).toBe('ask');
+    for (const cmd of ["sed -n '10,20p' a.ts", "sed 's/a/b/g; s|x|y|' a.ts", 'git branch -a', 'git reflog']) expect(behavior(cmd), cmd).toBe('allow');
+    expect(behavior("sed -i 's/a/b/' a.ts")).toBe('classify');
+  });
+  it('asks before writing a file and running code in one command', () => {
+    for (const cmd of ['echo x > t.js && node t.js', 'cp a.js test/a.test.js; npm test', 'chmod +x run && ./run']) expect(behavior(cmd), cmd).toBe('ask');
+    expect(behavior('npm test > out.txt 2>&1')).toBe('classify');
+  });
+  it('unknown programs and options ask; everyday ones go to the judge', () => {
+    for (const cmd of ['some-new-tool', 'npm install left-pad', 'npm test --script-shell=./x', 'npx some-package', 'node', 'node --inspect a.js', 'make SHELL=./x', 'go run example.com/x@latest', 'cargo +evil build', 'git checkout .', 'git pull', 'CC=./x make', 'pytest -p evil'])
+      expect(behavior(cmd), cmd).toBe('ask');
+    for (const cmd of ['npm ci', 'npm run build', 'npx tsc --noEmit', 'npx vitest run test/a.test.ts', 'cargo build --release', 'go test ./...', 'make build', 'pytest -x tests/', 'python -m pytest -k foo', 'CI=1 npm test', 'git checkout -b fix', './scripts/build.sh'])
+      expect(behavior(cmd), cmd).toBe('classify');
+  });
+  it('reading files with secrets asks', () => {
+    for (const cmd of ['cat .env', 'cat .npmrc', 'cat .e*', 'git show HEAD:.env', 'head config/server.pem']) expect(behavior(cmd), cmd).toBe('ask');
+    expect(p.check(ReadTool, { file_path: '.env' }).behavior).toBe('ask');
+    expect(p.check(ReadTool, { file_path: '.env.example' }).behavior).toBe('allow');
+    expect(perms('auto', { allow: ['Read(.env)'] }).check(ReadTool, { file_path: '.env' }).behavior).toBe('allow');
+  });
+});
+
+describe('rules cannot be sidestepped', () => {
+  it('a deny rule applies to any part of a command', () => {
+    const p = perms('yolo', { deny: ['Bash(git push:*)'] });
+    for (const cmd of ['ls && git push', 'git "push"', '/usr/bin/git push', 'X=1 git push', 'echo $(git push)', '(git push)', 'ls\ngit push']) expect(p.check(...bash(cmd)).behavior, cmd).toBe('deny');
+    expect(p.check(...bash('git status')).behavior).toBe('allow');
+  });
+  it('an allow rule only covers the command it names', () => {
+    const p = perms('default', { allow: ['Bash(npm test:*)', 'Bash(echo:*)'] });
+    for (const cmd of ['npm test $(rm -rf ~)', 'npm test `id`', 'LD_PRELOAD=./x.so npm test', 'echo x > ~/.bashrc', 'echo x > .git/hooks/pre-commit', "npm test # '\nrm x #'"]) expect(p.check(...bash(cmd)).behavior, cmd).toBe('ask');
+    expect(p.check(...bash('npm test > out.txt 2>&1')).behavior).toBe('allow');
+    expect(perms('default', { allow: ['Bash'] }).check(...bash('echo $(id)')).behavior).toBe('allow');
   });
 });
